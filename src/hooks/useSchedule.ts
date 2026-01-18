@@ -1,14 +1,26 @@
 import { useState, useEffect, useCallback } from 'react';
+import { isPast } from 'date-fns';
 import { Schedule, DaySchedule, ScheduledActivity } from '@/src/types';
 import * as storage from '@/src/services/storage';
 
+// Check if an activity is completed based on current time
+const isActivityPast = (activity: ScheduledActivity): boolean => {
+  const activityTime = new Date(activity.scheduledTime);
+  // For activities with duration, check if the activity has ended
+  if (activity.duration > 0) {
+    const endTime = new Date(activityTime.getTime() + activity.duration * 60 * 1000);
+    return isPast(endTime);
+  }
+  return isPast(activityTime);
+};
+
 export function useSchedule(tripId: string | undefined) {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
-  const [completedActivities, setCompletedActivities] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [, setTick] = useState(0); // Force re-render for time updates
 
-  // Load schedule and completed activities
+  // Load schedule
   useEffect(() => {
     if (!tripId) {
       setSchedule(null);
@@ -19,18 +31,22 @@ export function useSchedule(tripId: string | undefined) {
     loadSchedule(tripId);
   }, [tripId]);
 
+  // Update progress every minute
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTick((t) => t + 1);
+    }, 60000); // Update every minute
+
+    return () => clearInterval(interval);
+  }, []);
+
   const loadSchedule = useCallback(async (id: string) => {
     try {
       setLoading(true);
       setError(null);
 
-      const [loadedSchedule, loadedCompleted] = await Promise.all([
-        storage.getSchedule(id),
-        storage.getCompletedActivities(),
-      ]);
-
+      const loadedSchedule = await storage.getSchedule(id);
       setSchedule(loadedSchedule);
-      setCompletedActivities(new Set(loadedCompleted));
     } catch (err) {
       setError(err instanceof Error ? err : new Error('Failed to load schedule'));
     } finally {
@@ -38,20 +54,18 @@ export function useSchedule(tripId: string | undefined) {
     }
   }, []);
 
-  const markActivityComplete = useCallback(async (activityId: string) => {
-    try {
-      await storage.markActivityCompleted(activityId);
-      setCompletedActivities((prev) => new Set([...prev, activityId]));
-    } catch (err) {
-      setError(err instanceof Error ? err : new Error('Failed to mark activity complete'));
-    }
-  }, []);
-
   const isActivityCompleted = useCallback(
     (activityId: string): boolean => {
-      return completedActivities.has(activityId);
+      if (!schedule) return false;
+      for (const day of schedule.days) {
+        const activity = day.activities.find((a) => a.id === activityId);
+        if (activity) {
+          return isActivityPast(activity);
+        }
+      }
+      return false;
     },
-    [completedActivities]
+    [schedule]
   );
 
   const getDaySchedule = useCallback(
@@ -74,13 +88,11 @@ export function useSchedule(tripId: string | undefined) {
     (limit: number = 5): ScheduledActivity[] => {
       if (!schedule) return [];
 
-      const now = new Date();
       const allActivities: ScheduledActivity[] = [];
 
       for (const day of schedule.days) {
         for (const activity of day.activities) {
-          const activityTime = new Date(activity.scheduledTime);
-          if (activityTime > now && !completedActivities.has(activity.id)) {
+          if (!isActivityPast(activity)) {
             allActivities.push(activity);
           }
         }
@@ -93,7 +105,7 @@ export function useSchedule(tripId: string | undefined) {
         )
         .slice(0, limit);
     },
-    [schedule, completedActivities]
+    [schedule]
   );
 
   const getActivitiesWithStatus = useCallback(
@@ -102,10 +114,10 @@ export function useSchedule(tripId: string | undefined) {
 
       return daySchedule.activities.map((activity) => ({
         ...activity,
-        isCompleted: completedActivities.has(activity.id),
+        isCompleted: isActivityPast(activity),
       }));
     },
-    [completedActivities]
+    []
   );
 
   const getProgress = useCallback((): { completed: number; total: number; percentage: number } => {
@@ -117,7 +129,7 @@ export function useSchedule(tripId: string | undefined) {
     for (const day of schedule.days) {
       for (const activity of day.activities) {
         total++;
-        if (completedActivities.has(activity.id)) {
+        if (isActivityPast(activity)) {
           completed++;
         }
       }
@@ -128,13 +140,12 @@ export function useSchedule(tripId: string | undefined) {
       total,
       percentage: total > 0 ? Math.round((completed / total) * 100) : 0,
     };
-  }, [schedule, completedActivities]);
+  }, [schedule]);
 
   return {
     schedule,
     loading,
     error,
-    markActivityComplete,
     isActivityCompleted,
     getDaySchedule,
     getDayByIndex,

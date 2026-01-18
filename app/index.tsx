@@ -1,27 +1,41 @@
-import { useEffect } from 'react';
 import { View, Text, Pressable, ScrollView, SafeAreaView } from 'react-native';
-import { Link, router } from 'expo-router';
+import { router } from 'expo-router';
 import { format, parseISO, differenceInDays } from 'date-fns';
 import { useTheme } from '@/src/context/ThemeContext';
 import { useTrips } from '@/src/hooks/useTrips';
 import { useSchedule } from '@/src/hooks/useSchedule';
 import { Button } from '@/src/components/ui/Button';
-import { Card } from '@/src/components/ui/Card';
-import { Typography, H1, H2, Body, Caption } from '@/src/components/ui/Typography';
+import {
+  H1,
+  H2,
+  Body,
+  Caption,
+} from '@/src/components/ui/Typography';
+import {
+  getTripOrigin,
+  getTripFinalDestination,
+  getTripStartDate,
+} from '@/src/types';
 
 export default function Dashboard() {
   const { colors } = useTheme();
-  const { trips, loading, getActiveTrip, getPastTrips } = useTrips();
+  const { trips, loading, getActiveTrip, getPastTrips, getTripSummary } = useTrips();
   const activeTrip = getActiveTrip();
   const pastTrips = getPastTrips();
   const { schedule, getProgress, getUpcomingActivities } = useSchedule(activeTrip?.id);
 
   const progress = getProgress();
   const upcomingActivities = getUpcomingActivities(3);
+  const activeTripSummary = activeTrip ? getTripSummary(activeTrip) : null;
 
-  const daysUntilFlight = activeTrip
-    ? differenceInDays(parseISO(activeTrip.flightDate), new Date())
+  // Get first flight date for countdown
+  const firstFlightDate = activeTrip ? getTripStartDate(activeTrip) : null;
+  const daysUntilFlight = firstFlightDate
+    ? differenceInDays(parseISO(firstFlightDate), new Date())
     : null;
+
+  const origin = activeTrip ? getTripOrigin(activeTrip) : null;
+  const destination = activeTrip ? getTripFinalDestination(activeTrip) : null;
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -44,7 +58,7 @@ export default function Dashboard() {
             <View style={{ paddingVertical: 80, alignItems: 'center' }}>
               <Body color="muted">Loading...</Body>
             </View>
-          ) : activeTrip ? (
+          ) : activeTrip && origin && destination ? (
             /* Active Trip Card */
             <View>
               <Pressable
@@ -74,16 +88,44 @@ export default function Dashboard() {
                         letterSpacing: -1,
                       }}
                     >
-                      {activeTrip.departureAirport.code}
+                      {origin.code}
                     </Text>
                     <View
                       style={{
                         flex: 1,
-                        height: 1,
-                        backgroundColor: colors.border,
-                        marginHorizontal: 16,
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
-                    />
+                    >
+                      {activeTripSummary && activeTripSummary.legCount > 1 ? (
+                        <View style={{ alignItems: 'center' }}>
+                          <View
+                            style={{
+                              height: 1,
+                              width: '100%',
+                              backgroundColor: colors.border,
+                            }}
+                          />
+                          <Text
+                            style={{
+                              fontSize: 12,
+                              color: colors.mutedForeground,
+                              marginTop: 4,
+                            }}
+                          >
+                            {activeTripSummary.legCount} flights
+                          </Text>
+                        </View>
+                      ) : (
+                        <View
+                          style={{
+                            height: 1,
+                            width: '100%',
+                            backgroundColor: colors.border,
+                          }}
+                        />
+                      )}
+                    </View>
                     <Text
                       style={{
                         fontSize: 32,
@@ -92,7 +134,7 @@ export default function Dashboard() {
                         letterSpacing: -1,
                       }}
                     >
-                      {activeTrip.arrivalAirport.code}
+                      {destination.code}
                     </Text>
                   </View>
 
@@ -104,9 +146,30 @@ export default function Dashboard() {
                       marginBottom: 20,
                     }}
                   >
-                    <Body color="muted">{activeTrip.departureAirport.city}</Body>
-                    <Body color="muted">{activeTrip.arrivalAirport.city}</Body>
+                    <Body color="muted">{origin.city}</Body>
+                    <Body color="muted">{destination.city}</Body>
                   </View>
+
+                  {/* Multi-leg route preview */}
+                  {activeTripSummary && activeTripSummary.legCount > 1 && (
+                    <View
+                      style={{
+                        paddingBottom: 16,
+                        marginBottom: 16,
+                        borderBottomWidth: 1,
+                        borderBottomColor: colors.border,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          color: colors.mutedForeground,
+                        }}
+                      >
+                        {activeTripSummary.route}
+                      </Text>
+                    </View>
+                  )}
 
                   {/* Flight date & countdown */}
                   <View
@@ -114,17 +177,17 @@ export default function Dashboard() {
                       flexDirection: 'row',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      paddingTop: 16,
-                      borderTopWidth: 1,
+                      paddingTop: activeTripSummary && activeTripSummary.legCount > 1 ? 0 : 16,
+                      borderTopWidth: activeTripSummary && activeTripSummary.legCount > 1 ? 0 : 1,
                       borderTopColor: colors.border,
                     }}
                   >
                     <View>
                       <Caption color="muted" style={{ marginBottom: 4 }}>
-                        Flight Date
+                        {activeTripSummary && activeTripSummary.legCount > 1 ? 'First Flight' : 'Flight Date'}
                       </Caption>
                       <Body>
-                        {format(parseISO(activeTrip.flightDate), 'MMM d, yyyy')}
+                        {format(parseISO(firstFlightDate!), 'MMM d, yyyy')}
                       </Body>
                     </View>
                     <View style={{ alignItems: 'flex-end' }}>
@@ -215,6 +278,20 @@ export default function Dashboard() {
                           {format(parseISO(activity.scheduledTime), 'h:mm a')}
                         </Caption>
                       </View>
+                      {activity.isOptional && (
+                        <View
+                          style={{
+                            paddingHorizontal: 6,
+                            paddingVertical: 2,
+                            backgroundColor: colors.muted,
+                            borderRadius: 4,
+                          }}
+                        >
+                          <Text style={{ fontSize: 10, color: colors.mutedForeground }}>
+                            OPTIONAL
+                          </Text>
+                        </View>
+                      )}
                     </Pressable>
                   ))}
                 </View>
@@ -253,28 +330,48 @@ export default function Dashboard() {
               <Caption color="muted" style={{ marginBottom: 16 }}>
                 Past Trips
               </Caption>
-              {pastTrips.slice(0, 3).map((trip) => (
-                <Pressable
-                  key={trip.id}
-                  onPress={() => router.push(`/schedule/${trip.id}`)}
-                  style={{
-                    paddingVertical: 16,
-                    borderBottomWidth: 1,
-                    borderBottomColor: colors.border,
-                  }}
-                >
-                  <View
-                    style={{ flexDirection: 'row', justifyContent: 'space-between' }}
+              {pastTrips.slice(0, 3).map((trip) => {
+                const tripOrigin = getTripOrigin(trip);
+                const tripDestination = getTripFinalDestination(trip);
+                const startDate = getTripStartDate(trip);
+                const legCount = trip.legs?.length || 1;
+
+                return (
+                  <Pressable
+                    key={trip.id}
+                    onPress={() => router.push(`/schedule/${trip.id}`)}
+                    style={{
+                      paddingVertical: 16,
+                      borderBottomWidth: 1,
+                      borderBottomColor: colors.border,
+                    }}
                   >
-                    <Body>
-                      {trip.departureAirport.code} → {trip.arrivalAirport.code}
-                    </Body>
-                    <Caption color="muted">
-                      {format(parseISO(trip.flightDate), 'MMM d')}
-                    </Caption>
-                  </View>
-                </Pressable>
-              ))}
+                    <View
+                      style={{ flexDirection: 'row', justifyContent: 'space-between' }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Body>
+                          {tripOrigin.code} → {tripDestination.code}
+                        </Body>
+                        {legCount > 1 && (
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              color: colors.mutedForeground,
+                              marginLeft: 8,
+                            }}
+                          >
+                            ({legCount} flights)
+                          </Text>
+                        )}
+                      </View>
+                      <Caption color="muted">
+                        {format(parseISO(startDate), 'MMM d')}
+                      </Caption>
+                    </View>
+                  </Pressable>
+                );
+              })}
             </View>
           )}
         </View>
@@ -315,8 +412,9 @@ export default function Dashboard() {
 function getActivityColor(type: string, colors: any): string {
   switch (type) {
     case 'light_seek':
-    case 'light_avoid':
       return '#FFB800';
+    case 'light_avoid':
+      return '#6B7280';
     case 'sleep_start':
     case 'sleep_end':
       return '#6366F1';
@@ -324,6 +422,8 @@ function getActivityColor(type: string, colors: any): string {
       return '#8B4513';
     case 'melatonin':
       return '#9333EA';
+    case 'flight':
+      return '#3B82F6';
     default:
       return colors.accent;
   }

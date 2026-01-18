@@ -1,30 +1,27 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   Pressable,
   ScrollView,
   SafeAreaView,
-  FlatList,
-  Dimensions,
   Alert,
+  Platform,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { format, parseISO, isToday, isPast, isFuture } from 'date-fns';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-  interpolateColor,
-} from 'react-native-reanimated';
 import { useTheme } from '@/src/context/ThemeContext';
 import { useSchedule } from '@/src/hooks/useSchedule';
 import { useTrips } from '@/src/hooks/useTrips';
-import { ScheduledActivity, ActivityType, DaySchedule } from '@/src/types';
+import {
+  ScheduledActivity,
+  ActivityType,
+  DaySchedule,
+  getTripOrigin,
+  getTripFinalDestination,
+} from '@/src/types';
 import { Button } from '@/src/components/ui/Button';
-import { Typography, H1, H2, H3, Body, Caption } from '@/src/components/ui/Typography';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { H2, H3, Body, Caption } from '@/src/components/ui/Typography';
 
 const ACTIVITY_COLORS: Record<ActivityType, string> = {
   light_seek: '#FFB800',
@@ -33,6 +30,7 @@ const ACTIVITY_COLORS: Record<ActivityType, string> = {
   sleep_end: '#6366F1',
   caffeine_cutoff: '#8B4513',
   melatonin: '#9333EA',
+  flight: '#3B82F6',
 };
 
 const ACTIVITY_ICONS: Record<ActivityType, string> = {
@@ -42,17 +40,16 @@ const ACTIVITY_ICONS: Record<ActivityType, string> = {
   sleep_end: '⏰',
   caffeine_cutoff: '☕',
   melatonin: '💊',
+  flight: '✈️',
 };
 
 export default function ScheduleView() {
   const { tripId } = useLocalSearchParams<{ tripId: string }>();
   const { colors } = useTheme();
-  const { trips, deleteTrip } = useTrips();
+  const { trips, deleteTrip, getTripSummary } = useTrips();
   const {
     schedule,
     loading,
-    markActivityComplete,
-    isActivityCompleted,
     getActivitiesWithStatus,
     getProgress,
   } = useSchedule(tripId);
@@ -61,6 +58,7 @@ export default function ScheduleView() {
 
   const trip = trips.find((t) => t.id === tripId);
   const progress = getProgress();
+  const tripSummary = trip ? getTripSummary(trip) : null;
 
   // Find today's index or first upcoming day
   useEffect(() => {
@@ -71,7 +69,6 @@ export default function ScheduleView() {
       if (todayIndex !== -1) {
         setSelectedDayIndex(todayIndex);
       } else {
-        // Find first future day
         const futureIndex = schedule.days.findIndex((day) =>
           isFuture(parseISO(day.date))
         );
@@ -85,29 +82,31 @@ export default function ScheduleView() {
   const selectedDay = schedule?.days[selectedDayIndex] || null;
   const activitiesWithStatus = getActivitiesWithStatus(selectedDay);
 
-  const handleMarkComplete = useCallback(
-    async (activityId: string) => {
-      await markActivityComplete(activityId);
-    },
-    [markActivityComplete]
-  );
+  const handleDeleteTrip = useCallback(async () => {
+    const doDelete = async () => {
+      await deleteTrip(tripId!);
+      router.replace('/');
+    };
 
-  const handleDeleteTrip = useCallback(() => {
-    Alert.alert(
-      'Delete Trip',
-      'Are you sure you want to delete this trip and its schedule?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            await deleteTrip(tripId!);
-            router.replace('/');
+    if (Platform.OS === 'web') {
+      // Use window.confirm on web since Alert.alert doesn't work
+      if (window.confirm('Are you sure you want to delete this trip and its schedule?')) {
+        await doDelete();
+      }
+    } else {
+      Alert.alert(
+        'Delete Trip',
+        'Are you sure you want to delete this trip and its schedule?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: doDelete,
           },
-        },
-      ]
-    );
+        ]
+      );
+    }
   }, [tripId, deleteTrip]);
 
   if (loading) {
@@ -135,6 +134,9 @@ export default function ScheduleView() {
       </SafeAreaView>
     );
   }
+
+  const origin = getTripOrigin(trip);
+  const destination = getTripFinalDestination(trip);
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -167,7 +169,7 @@ export default function ScheduleView() {
         </View>
 
         {/* Route */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
           <Text
             style={{
               fontSize: 24,
@@ -176,17 +178,44 @@ export default function ScheduleView() {
               letterSpacing: -0.5,
             }}
           >
-            {trip.departureAirport.code}
+            {origin.code}
           </Text>
-          <Text
-            style={{
-              fontSize: 16,
-              color: colors.mutedForeground,
-              marginHorizontal: 12,
-            }}
-          >
-            →
-          </Text>
+          {tripSummary && tripSummary.legCount > 1 && (
+            <>
+              <Text
+                style={{
+                  fontSize: 14,
+                  color: colors.mutedForeground,
+                  marginHorizontal: 8,
+                }}
+              >
+                ···
+              </Text>
+              <Text style={{ fontSize: 14, color: colors.mutedForeground }}>
+                {tripSummary.legCount - 1} stop{tripSummary.legCount > 2 ? 's' : ''}
+              </Text>
+              <Text
+                style={{
+                  fontSize: 14,
+                  color: colors.mutedForeground,
+                  marginHorizontal: 8,
+                }}
+              >
+                ···
+              </Text>
+            </>
+          )}
+          {(!tripSummary || tripSummary.legCount === 1) && (
+            <Text
+              style={{
+                fontSize: 16,
+                color: colors.mutedForeground,
+                marginHorizontal: 12,
+              }}
+            >
+              →
+            </Text>
+          )}
           <Text
             style={{
               fontSize: 24,
@@ -195,9 +224,22 @@ export default function ScheduleView() {
               letterSpacing: -0.5,
             }}
           >
-            {trip.arrivalAirport.code}
+            {destination.code}
           </Text>
         </View>
+
+        {/* Multi-leg route preview */}
+        {tripSummary && tripSummary.legCount > 1 && (
+          <Text
+            style={{
+              fontSize: 12,
+              color: colors.mutedForeground,
+              marginBottom: 12,
+            }}
+          >
+            {tripSummary.route}
+          </Text>
+        )}
 
         {/* Progress bar */}
         <View
@@ -238,6 +280,7 @@ export default function ScheduleView() {
             const dayDate = parseISO(day.date);
             const isTodayDate = isToday(dayDate);
             const isPastDate = isPast(dayDate) && !isTodayDate;
+            const hasFlight = day.hasFlight;
 
             return (
               <Pressable
@@ -257,18 +300,23 @@ export default function ScheduleView() {
                   opacity: isPastDate ? 0.6 : 1,
                 }}
               >
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '500',
-                    color: isSelected ? colors.accent : colors.mutedForeground,
-                    textTransform: 'uppercase',
-                    letterSpacing: 0.5,
-                    marginBottom: 2,
-                  }}
-                >
-                  {format(dayDate, 'EEE')}
-                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '500',
+                      color: isSelected ? colors.accent : colors.mutedForeground,
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.5,
+                    }}
+                  >
+                    {format(dayDate, 'EEE')}
+                  </Text>
+                  {/* Flight indicator */}
+                  {hasFlight && (
+                    <Text style={{ fontSize: 10 }}>✈️</Text>
+                  )}
+                </View>
                 <Text
                   style={{
                     fontSize: 18,
@@ -296,13 +344,56 @@ export default function ScheduleView() {
         </ScrollView>
       </View>
 
-      {/* Day Label */}
+      {/* Day Label & Flight Info */}
       {selectedDay && (
         <View style={{ paddingHorizontal: 24, paddingTop: 20, paddingBottom: 8 }}>
           <H3>{selectedDay.dayLabel}</H3>
           <Caption color="muted" style={{ marginTop: 4 }}>
             {format(parseISO(selectedDay.date), 'EEEE, MMMM d, yyyy')}
           </Caption>
+
+          {/* Flight info banner */}
+          {selectedDay.hasFlight && selectedDay.flightInfo && (
+            <View
+              style={{
+                marginTop: 12,
+                padding: 12,
+                backgroundColor: colors.muted,
+                borderLeftWidth: 3,
+                borderLeftColor: ACTIVITY_COLORS.flight,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ fontSize: 16 }}>✈️</Text>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={{
+                      fontSize: 14,
+                      fontWeight: '600',
+                      color: colors.foreground,
+                    }}
+                  >
+                    {selectedDay.flightInfo.route}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      color: colors.mutedForeground,
+                      marginTop: 2,
+                    }}
+                  >
+                    {selectedDay.flightInfo.departureTime && (
+                      <>Departs {selectedDay.flightInfo.departureTime}</>
+                    )}
+                    {selectedDay.flightInfo.departureTime && selectedDay.flightInfo.arrivalTime && ' • '}
+                    {selectedDay.flightInfo.arrivalTime && (
+                      <>Arrives {selectedDay.flightInfo.arrivalTime}</>
+                    )}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
         </View>
       )}
 
@@ -323,7 +414,6 @@ export default function ScheduleView() {
               activity={activity}
               isCompleted={activity.isCompleted}
               isLast={index === activitiesWithStatus.length - 1}
-              onMarkComplete={handleMarkComplete}
               colors={colors}
             />
           ))
@@ -334,10 +424,9 @@ export default function ScheduleView() {
 }
 
 interface ActivityItemProps {
-  activity: ScheduledActivity;
+  activity: ScheduledActivity & { isCompleted: boolean };
   isCompleted: boolean;
   isLast: boolean;
-  onMarkComplete: (id: string) => void;
   colors: any;
 }
 
@@ -345,13 +434,12 @@ function ActivityItem({
   activity,
   isCompleted,
   isLast,
-  onMarkComplete,
   colors,
 }: ActivityItemProps) {
   const activityColor = ACTIVITY_COLORS[activity.type];
   const activityIcon = ACTIVITY_ICONS[activity.type];
   const activityTime = parseISO(activity.scheduledTime);
-  const isPastActivity = isPast(activityTime);
+  const isOptional = activity.isOptional;
 
   return (
     <View style={{ flexDirection: 'row', marginTop: 16 }}>
@@ -382,38 +470,46 @@ function ActivityItem({
       {/* Content */}
       <View style={{ flex: 1, marginLeft: 16, paddingBottom: isLast ? 0 : 16 }}>
         {/* Time */}
-        <Text
-          style={{
-            fontSize: 14,
-            fontWeight: '600',
-            color: activityColor,
-            marginBottom: 6,
-          }}
-        >
-          {format(activityTime, 'h:mm a')}
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+          <Text
+            style={{
+              fontSize: 14,
+              fontWeight: '600',
+              color: activityColor,
+            }}
+          >
+            {format(activityTime, 'h:mm a')}
+          </Text>
           {activity.duration > 0 && (
-            <Text style={{ fontWeight: '400', color: colors.mutedForeground }}>
-              {' '}
-              · {activity.duration} min
+            <Text style={{ fontSize: 14, color: colors.mutedForeground, marginLeft: 4 }}>
+              · {activity.duration >= 60 ? `${Math.round(activity.duration / 60)}h` : `${activity.duration}m`}
             </Text>
           )}
-        </Text>
+          {isOptional && (
+            <View
+              style={{
+                marginLeft: 8,
+                paddingHorizontal: 6,
+                paddingVertical: 2,
+                backgroundColor: colors.muted,
+                borderRadius: 4,
+              }}
+            >
+              <Text style={{ fontSize: 10, color: colors.mutedForeground }}>OPTIONAL</Text>
+            </View>
+          )}
+        </View>
 
         {/* Card */}
-        <Pressable
-          onPress={() => !isCompleted && onMarkComplete(activity.id)}
-          disabled={isCompleted}
-          style={({ pressed }) => [
-            {
-              borderWidth: 1,
-              borderColor: isCompleted ? colors.border : activityColor,
-              borderLeftWidth: 3,
-              borderLeftColor: activityColor,
-              padding: 16,
-              backgroundColor: pressed && !isCompleted ? colors.muted : 'transparent',
-              opacity: isCompleted ? 0.6 : 1,
-            },
-          ]}
+        <View
+          style={{
+            borderWidth: 1,
+            borderColor: isCompleted ? colors.border : activityColor,
+            borderLeftWidth: 3,
+            borderLeftColor: activityColor,
+            padding: 16,
+            opacity: isCompleted ? 0.6 : isOptional ? 0.8 : 1,
+          }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
             <Text style={{ fontSize: 20, marginRight: 8 }}>{activityIcon}</Text>
@@ -421,7 +517,7 @@ function ActivityItem({
               style={{
                 fontSize: 16,
                 fontWeight: '600',
-                color: colors.foreground,
+                color: isCompleted ? colors.mutedForeground : colors.foreground,
                 flex: 1,
                 textDecorationLine: isCompleted ? 'line-through' : 'none',
               }}
@@ -441,20 +537,7 @@ function ActivityItem({
           >
             {activity.description}
           </Text>
-          {!isCompleted && isPastActivity && (
-            <Text
-              style={{
-                fontSize: 12,
-                color: colors.accent,
-                marginTop: 8,
-                textTransform: 'uppercase',
-                letterSpacing: 0.5,
-              }}
-            >
-              Tap to mark complete
-            </Text>
-          )}
-        </Pressable>
+        </View>
       </View>
     </View>
   );

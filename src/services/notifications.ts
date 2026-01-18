@@ -3,21 +3,31 @@ import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { ScheduledActivity, Schedule } from '@/src/types';
 
-// Configure notification behavior
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+// Check if we're running on a platform that supports notifications
+const isNotificationSupported = Platform.OS !== 'web';
+
+// Configure notification behavior (only on native platforms)
+if (isNotificationSupported) {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    }),
+  });
+}
 
 /**
  * Request notification permissions
  */
 export async function requestNotificationPermissions(): Promise<boolean> {
+  if (!isNotificationSupported) {
+    console.warn('Notifications not supported on web');
+    return false;
+  }
+
   if (!Device.isDevice) {
     console.warn('Push notifications only work on physical devices');
     return false;
@@ -52,6 +62,9 @@ export async function requestNotificationPermissions(): Promise<boolean> {
  * Check if notifications are enabled
  */
 export async function areNotificationsEnabled(): Promise<boolean> {
+  if (!isNotificationSupported) {
+    return false;
+  }
   const { status } = await Notifications.getPermissionsAsync();
   return status === 'granted';
 }
@@ -63,6 +76,10 @@ export async function scheduleActivityNotification(
   activity: ScheduledActivity,
   advanceMinutes: number = 15
 ): Promise<string | null> {
+  if (!isNotificationSupported) {
+    return null;
+  }
+
   try {
     const triggerDate = new Date(activity.scheduledTime);
     triggerDate.setMinutes(triggerDate.getMinutes() - advanceMinutes);
@@ -106,6 +123,10 @@ export async function scheduleAllNotifications(
 ): Promise<Map<string, string>> {
   const notificationIds = new Map<string, string>();
 
+  if (!isNotificationSupported) {
+    return notificationIds;
+  }
+
   for (const day of schedule.days) {
     for (const activity of day.activities) {
       const notificationId = await scheduleActivityNotification(
@@ -125,6 +146,10 @@ export async function scheduleAllNotifications(
  * Cancel a specific notification
  */
 export async function cancelNotification(notificationId: string): Promise<void> {
+  if (!isNotificationSupported) {
+    return;
+  }
+
   try {
     await Notifications.cancelScheduledNotificationAsync(notificationId);
   } catch (error) {
@@ -136,6 +161,10 @@ export async function cancelNotification(notificationId: string): Promise<void> 
  * Cancel all notifications for a trip
  */
 export async function cancelTripNotifications(tripId: string): Promise<void> {
+  if (!isNotificationSupported) {
+    return;
+  }
+
   try {
     const scheduled = await Notifications.getAllScheduledNotificationsAsync();
 
@@ -155,6 +184,10 @@ export async function cancelTripNotifications(tripId: string): Promise<void> {
  * Cancel all scheduled notifications
  */
 export async function cancelAllNotifications(): Promise<void> {
+  if (!isNotificationSupported) {
+    return;
+  }
+
   try {
     await Notifications.cancelAllScheduledNotificationsAsync();
   } catch (error) {
@@ -166,6 +199,10 @@ export async function cancelAllNotifications(): Promise<void> {
  * Get count of pending notifications
  */
 export async function getPendingNotificationCount(): Promise<number> {
+  if (!isNotificationSupported) {
+    return 0;
+  }
+
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   return scheduled.length;
 }
@@ -176,6 +213,10 @@ export async function getPendingNotificationCount(): Promise<number> {
 export function setupNotificationResponseListener(
   onNotificationResponse: (tripId: string, activityId: string) => void
 ): () => void {
+  if (!isNotificationSupported) {
+    return () => {}; // Return no-op cleanup function
+  }
+
   const subscription = Notifications.addNotificationResponseReceivedListener(
     (response) => {
       const { tripId, activityId } = response.notification.request.content.data as {
@@ -197,6 +238,10 @@ export function setupNotificationResponseListener(
 export function setupNotificationReceivedListener(
   onNotificationReceived: (notification: Notifications.Notification) => void
 ): () => void {
+  if (!isNotificationSupported) {
+    return () => {}; // Return no-op cleanup function
+  }
+
   const subscription = Notifications.addNotificationReceivedListener(
     onNotificationReceived
   );

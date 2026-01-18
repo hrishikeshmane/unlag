@@ -1,21 +1,26 @@
 import { useState, useEffect, useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { parseISO } from 'date-fns';
-import { Trip, CreateTripInput, Airport, Schedule } from '@/src/types';
+import {
+  Trip,
+  FlightLeg,
+  CreateTripInput,
+  CreateLegInput,
+  Airport,
+  Schedule,
+  getTripOrigin,
+  getTripFinalDestination,
+} from '@/src/types';
 import * as storage from '@/src/services/storage';
 import { useAirports } from './useAirports';
-import {
-  generateSchedule,
-  calculateTimezoneShift,
-  getTravelDirection,
-} from '@/src/services/jetLagAlgorithm';
+import { generateSchedule } from '@/src/services/jetLagAlgorithm';
 import { getSettings } from '@/src/services/storage';
 
 export function useTrips() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
-  const { getAirportByCode } = useAirports();
+  const { getAirportByCode, getTimezoneOffset, getTravelDirection } = useAirports();
 
   // Load trips on mount
   useEffect(() => {
@@ -35,42 +40,71 @@ export function useTrips() {
     }
   }, []);
 
+  // Convert leg input to FlightLeg
+  const createFlightLeg = useCallback(
+    (input: CreateLegInput, index: number): FlightLeg | null => {
+      const departureAirport = getAirportByCode(input.departureAirportCode);
+      const arrivalAirport = getAirportByCode(input.arrivalAirportCode);
+
+      if (!departureAirport || !arrivalAirport) {
+        return null;
+      }
+
+      return {
+        id: uuidv4(),
+        departureAirport,
+        arrivalAirport,
+        departureDate: input.departureDate,
+        departureTime: input.departureTime,
+        arrivalDate: input.arrivalDate,
+        arrivalTime: input.arrivalTime,
+        stopType: input.stopType,
+        stayDuration: input.stayDuration,
+        overrides: input.overrides,
+      };
+    },
+    [getAirportByCode]
+  );
+
   const createTrip = useCallback(
     async (input: CreateTripInput): Promise<{ trip: Trip; schedule: Schedule } | null> => {
       try {
-        // Get airport details
-        const departureAirport = getAirportByCode(input.departureAirportCode);
-        const arrivalAirport = getAirportByCode(input.arrivalAirportCode);
-
-        if (!departureAirport || !arrivalAirport) {
-          throw new Error('Invalid airport codes');
-        }
-
-        // Get user settings for schedule generation
+        // Get user settings
         const settings = await getSettings();
 
-        // Calculate timezone shift
-        const timezoneShiftHours = calculateTimezoneShift(
-          departureAirport.utcOffset,
-          arrivalAirport.utcOffset
-        );
-
-        const direction = getTravelDirection(timezoneShiftHours);
-
-        if (!direction) {
-          throw new Error('Origin and destination are in the same timezone');
+        // Create flight legs
+        const legs: FlightLeg[] = [];
+        for (let i = 0; i < input.legs.length; i++) {
+          const leg = createFlightLeg(input.legs[i], i);
+          if (!leg) {
+            throw new Error(`Invalid airport codes in leg ${i + 1}`);
+          }
+          legs.push(leg);
         }
 
+        if (legs.length === 0) {
+          throw new Error('At least one flight leg is required');
+        }
+
+        // Check if there's actually a timezone change
+        const firstLeg = legs[0];
+        const lastLeg = legs[legs.length - 1];
+        const totalTimezoneShift = getTimezoneOffset(
+          firstLeg.departureAirport.code,
+          lastLeg.arrivalAirport.code
+        );
+
+        // Create trip ID
         const tripId = uuidv4();
         const now = new Date().toISOString();
 
         // Create trip
         const trip: Trip = {
           id: tripId,
-          departureAirport,
-          arrivalAirport,
-          flightDate: input.flightDate,
+          type: input.type,
+          legs,
           prepDays: input.prepDays,
+          algorithmMode: input.algorithmMode,
           createdAt: now,
           updatedAt: now,
           status: 'upcoming',
@@ -80,15 +114,15 @@ export function useTrips() {
         // Generate schedule
         const schedule = generateSchedule({
           tripId,
-          timezoneShiftHours,
-          direction,
+          legs,
+          algorithmMode: input.algorithmMode,
           prepDays: input.prepDays,
-          flightDate: parseISO(input.flightDate),
           userSleepTime: settings.usualSleepTime,
           userWakeTime: settings.usualWakeTime,
-          originTimezone: departureAirport.timezone,
-          destinationTimezone: arrivalAirport.timezone,
+          includeMelatonin: settings.includeMelatonin,
           melatoninDosage: settings.melatoninDosage,
+          preFlightBuffer: settings.preFlightBuffer,
+          postFlightBuffer: settings.postFlightBuffer,
         });
 
         // Save trip and schedule
@@ -100,11 +134,12 @@ export function useTrips() {
 
         return { trip, schedule };
       } catch (err) {
+        console.error('Failed to create trip:', err);
         setError(err instanceof Error ? err : new Error('Failed to create trip'));
         return null;
       }
     },
-    [getAirportByCode]
+    [createFlightLeg, getTimezoneOffset]
   );
 
   const deleteTrip = useCallback(async (tripId: string) => {
@@ -139,6 +174,30 @@ export function useTrips() {
     return trips.filter((t) => t.status === 'completed' || t.status === 'cancelled');
   }, [trips]);
 
+  // Helper to get trip summary info
+  const getTripSummary = useCallback((trip: Trip) => {
+    const origin = getTripOrigin(trip);
+    const destination = getTripFinalDestination(trip);
+
+    // Handle old format trips (no legs array)
+    if (!trip.legs || trip.legs.length === 0) {
+      return {
+        origin,
+        destination,
+        legCount: 1,
+        route: `${origin.code} → ${destination.code}`,
+      };
+    }
+
+    return {
+      origin,
+      destination,
+      legCount: trip.legs.length,
+      route: trip.legs.map((l) => l.departureAirport.code).join(' → ') +
+        ' → ' + trip.legs[trip.legs.length - 1].arrivalAirport.code,
+    };
+  }, []);
+
   return {
     trips,
     loading,
@@ -149,5 +208,6 @@ export function useTrips() {
     refresh: loadTrips,
     getActiveTrip,
     getPastTrips,
+    getTripSummary,
   };
 }

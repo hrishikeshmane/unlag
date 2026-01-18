@@ -13,7 +13,7 @@ import { router } from 'expo-router';
 import { useTheme } from '@/src/context/ThemeContext';
 import { useNotifications } from '@/src/hooks/useNotifications';
 import { getSettings, saveSettings, clearAllData } from '@/src/services/storage';
-import { UserSettings, DEFAULT_SETTINGS } from '@/src/types';
+import { UserSettings, DEFAULT_SETTINGS, AlgorithmMode } from '@/src/types';
 import { H3, Body, Caption } from '@/src/components/ui/Typography';
 import { Button } from '@/src/components/ui/Button';
 
@@ -94,6 +94,28 @@ export default function Settings() {
   const melatoninOptions = [0, 0.5, 1, 2, 3] as const;
 
   const prepDayOptions = [1, 2, 3, 4, 5, 6, 7] as const;
+
+  const algorithmModeOptions: Array<{
+    value: AlgorithmMode;
+    label: string;
+    description: string;
+  }> = [
+    {
+      value: 'cumulative',
+      label: 'Cumulative',
+      description: 'Track timezone shifts across all legs for gradual adjustment',
+    },
+    {
+      value: 'per-leg',
+      label: 'Per Leg',
+      description: 'Calculate adjustments separately for each flight segment',
+    },
+    {
+      value: 'final-destination',
+      label: 'Final Destination',
+      description: 'Optimize only for your longest stay location',
+    },
+  ];
 
   if (loading) {
     return (
@@ -250,44 +272,60 @@ export default function Settings() {
 
         {/* Melatonin */}
         <SettingsSection title="Melatonin">
-          <Caption color="muted" style={{ marginBottom: 12 }}>
-            Set to 0 if you don't use melatonin supplements
-          </Caption>
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {melatoninOptions.map((dosage) => (
-              <Pressable
-                key={dosage}
-                onPress={() => updateSetting('melatoninDosage', dosage)}
-                style={{
-                  flex: 1,
-                  paddingVertical: 12,
-                  alignItems: 'center',
-                  borderWidth: 1,
-                  borderColor:
-                    settings.melatoninDosage === dosage
-                      ? colors.accent
-                      : colors.border,
-                  backgroundColor:
-                    settings.melatoninDosage === dosage
-                      ? colors.muted
-                      : 'transparent',
-                }}
-              >
-                <Text
-                  style={{
-                    fontSize: 14,
-                    fontWeight: settings.melatoninDosage === dosage ? '600' : '400',
-                    color:
-                      settings.melatoninDosage === dosage
-                        ? colors.accent
-                        : colors.foreground,
-                  }}
-                >
-                  {dosage === 0 ? 'None' : `${dosage}mg`}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <SettingsRow
+            label="Include Melatonin"
+            description="Add melatonin reminders to your schedule"
+          >
+            <Switch
+              value={settings.includeMelatonin}
+              onValueChange={(value) => updateSetting('includeMelatonin', value)}
+              trackColor={{ false: colors.border, true: colors.accent }}
+              thumbColor={colors.foreground}
+            />
+          </SettingsRow>
+
+          {settings.includeMelatonin && (
+            <View style={{ marginTop: 16 }}>
+              <Caption color="muted" style={{ marginBottom: 12 }}>
+                Default dosage (can be overridden per trip)
+              </Caption>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {melatoninOptions.filter(d => d > 0).map((dosage) => (
+                  <Pressable
+                    key={dosage}
+                    onPress={() => updateSetting('melatoninDosage', dosage)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 12,
+                      alignItems: 'center',
+                      borderWidth: 1,
+                      borderColor:
+                        settings.melatoninDosage === dosage
+                          ? colors.accent
+                          : colors.border,
+                      backgroundColor:
+                        settings.melatoninDosage === dosage
+                          ? colors.muted
+                          : 'transparent',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 14,
+                        fontWeight: settings.melatoninDosage === dosage ? '600' : '400',
+                        color:
+                          settings.melatoninDosage === dosage
+                            ? colors.accent
+                            : colors.foreground,
+                      }}
+                    >
+                      {`${dosage}mg`}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          )}
         </SettingsSection>
 
         {/* Default Prep Days */}
@@ -327,6 +365,83 @@ export default function Settings() {
                 >
                   {days}
                 </Text>
+              </Pressable>
+            ))}
+          </View>
+        </SettingsSection>
+
+        {/* Flight Buffers */}
+        <SettingsSection title="Flight Buffers">
+          <Caption color="muted" style={{ marginBottom: 12 }}>
+            Rest periods around flights (activities marked optional)
+          </Caption>
+
+          <SettingsRow label="Before Departure">
+            <BufferSelector
+              value={settings.preFlightBuffer}
+              onChange={(hours) => updateSetting('preFlightBuffer', hours)}
+              colors={colors}
+            />
+          </SettingsRow>
+
+          <SettingsRow label="After Landing">
+            <BufferSelector
+              value={settings.postFlightBuffer}
+              onChange={(hours) => updateSetting('postFlightBuffer', hours)}
+              colors={colors}
+            />
+          </SettingsRow>
+        </SettingsSection>
+
+        {/* Algorithm Mode */}
+        <SettingsSection title="Multi-Leg Strategy">
+          <Caption color="muted" style={{ marginBottom: 12 }}>
+            How to calculate adjustments for trips with multiple flights
+          </Caption>
+          <View style={{ gap: 8 }}>
+            {algorithmModeOptions.map((option) => (
+              <Pressable
+                key={option.value}
+                onPress={() => updateSetting('defaultAlgorithmMode', option.value)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'flex-start',
+                  paddingVertical: 14,
+                  paddingHorizontal: 16,
+                  backgroundColor:
+                    settings.defaultAlgorithmMode === option.value
+                      ? colors.muted
+                      : 'transparent',
+                  borderWidth: 1,
+                  borderColor:
+                    settings.defaultAlgorithmMode === option.value
+                      ? colors.accent
+                      : colors.border,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <Body
+                    style={{
+                      fontWeight:
+                        settings.defaultAlgorithmMode === option.value ? '600' : '400',
+                    }}
+                  >
+                    {option.label}
+                  </Body>
+                  <Caption color="muted" style={{ marginTop: 4 }}>
+                    {option.description}
+                  </Caption>
+                </View>
+                {settings.defaultAlgorithmMode === option.value && (
+                  <View
+                    style={{
+                      width: 8,
+                      height: 8,
+                      backgroundColor: colors.accent,
+                      marginTop: 6,
+                    }}
+                  />
+                )}
               </Pressable>
             ))}
           </View>
@@ -494,6 +609,46 @@ function TimeSelector({
       >
         <Text style={{ color: colors.foreground, fontSize: 18 }}>+</Text>
       </Pressable>
+    </View>
+  );
+}
+
+function BufferSelector({
+  value,
+  onChange,
+  colors,
+}: {
+  value: number;
+  onChange: (hours: number) => void;
+  colors: any;
+}) {
+  const bufferOptions = [2, 3, 4, 5, 6] as const;
+
+  return (
+    <View style={{ flexDirection: 'row', gap: 6 }}>
+      {bufferOptions.map((hours) => (
+        <Pressable
+          key={hours}
+          onPress={() => onChange(hours)}
+          style={{
+            paddingVertical: 8,
+            paddingHorizontal: 12,
+            borderWidth: 1,
+            borderColor: value === hours ? colors.accent : colors.border,
+            backgroundColor: value === hours ? colors.muted : 'transparent',
+          }}
+        >
+          <Text
+            style={{
+              fontSize: 14,
+              fontWeight: value === hours ? '600' : '400',
+              color: value === hours ? colors.accent : colors.foreground,
+            }}
+          >
+            {hours}h
+          </Text>
+        </Pressable>
+      ))}
     </View>
   );
 }
