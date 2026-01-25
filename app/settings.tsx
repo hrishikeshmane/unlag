@@ -16,6 +16,7 @@ import { getSettings, saveSettings, clearAllData } from '@/src/services/storage'
 import { UserSettings, DEFAULT_SETTINGS, AlgorithmMode } from '@/src/types';
 import { H3, Body, Caption } from '@/src/components/ui/Typography';
 import { Button } from '@/src/components/ui/Button';
+import { SettingsSkeleton } from '@/src/components/ui/Skeleton';
 
 export default function Settings() {
   const { mode, setMode, colors } = useTheme();
@@ -120,9 +121,25 @@ export default function Settings() {
   if (loading) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-          <Body color="muted">Loading...</Body>
+        {/* Header */}
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            paddingHorizontal: 24,
+            paddingVertical: 16,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
+        >
+          <View style={{ width: 40 }} />
+          <H3>Settings</H3>
+          <View style={{ width: 40 }} />
         </View>
+        <ScrollView style={{ flex: 1 }}>
+          <SettingsSkeleton />
+        </ScrollView>
       </SafeAreaView>
     );
   }

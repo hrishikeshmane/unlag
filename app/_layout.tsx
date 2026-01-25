@@ -2,7 +2,6 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useColorScheme } from 'react-native';
 import { ThemeProvider } from '@/src/context/ThemeContext';
-import '../global.css';
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
@@ -13,7 +12,6 @@ export default function RootLayout() {
       <Stack
         screenOptions={{
           headerShown: false,
-          animation: 'slide_from_right',
           contentStyle: {
             backgroundColor: colorScheme === 'dark' ? '#0A0A0A' : '#FAFAFA',
           },
@@ -24,7 +22,6 @@ export default function RootLayout() {
           name="new-trip"
           options={{
             presentation: 'modal',
-            animation: 'slide_from_bottom',
           }}
         />
         <Stack.Screen name="schedule/[tripId]" />
@@ -32,7 +29,6 @@ export default function RootLayout() {
           name="settings"
           options={{
             presentation: 'modal',
-            animation: 'slide_from_bottom',
           }}
         />
       </Stack>

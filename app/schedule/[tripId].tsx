@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -22,6 +22,8 @@ import {
 } from '@/src/types';
 import { Button } from '@/src/components/ui/Button';
 import { H2, H3, Body, Caption } from '@/src/components/ui/Typography';
+import { ScheduleSkeleton } from '@/src/components/ui/Skeleton';
+import { ErrorState } from '@/src/components/ui/ErrorState';
 
 const ACTIVITY_COLORS: Record<ActivityType, string> = {
   light_seek: '#FFB800',
@@ -50,8 +52,10 @@ export default function ScheduleView() {
   const {
     schedule,
     loading,
+    error,
     getActivitiesWithStatus,
     getProgress,
+    refresh,
   } = useSchedule(tripId);
 
   const [selectedDayIndex, setSelectedDayIndex] = useState(0);
@@ -60,27 +64,48 @@ export default function ScheduleView() {
   const progress = getProgress();
   const tripSummary = trip ? getTripSummary(trip) : null;
 
-  // Find today's index or first upcoming day
-  useEffect(() => {
-    if (schedule) {
-      const todayIndex = schedule.days.findIndex((day) =>
-        isToday(parseISO(day.date))
-      );
-      if (todayIndex !== -1) {
-        setSelectedDayIndex(todayIndex);
-      } else {
-        const futureIndex = schedule.days.findIndex((day) =>
-          isFuture(parseISO(day.date))
-        );
-        if (futureIndex !== -1) {
-          setSelectedDayIndex(futureIndex);
-        }
+  // Filter days to only show relevant dates (up to a few days after final landing)
+  const relevantDays = useMemo(() => {
+    if (!schedule) return [];
+
+    const days = schedule.days;
+    // Find the index of the last day with a flight arrival
+    let lastLandingIndex = -1;
+    for (let i = days.length - 1; i >= 0; i--) {
+      if (days[i].flightInfo?.arrivalTime) {
+        lastLandingIndex = i;
+        break;
       }
     }
+
+    // If no landing found, show all days
+    if (lastLandingIndex === -1) return days;
+
+    // Show days up to 3 days after landing (for adjustment), but not more
+    const maxIndex = Math.min(lastLandingIndex + 3, days.length - 1);
+    return days.slice(0, maxIndex + 1);
   }, [schedule]);
 
-  const selectedDay = schedule?.days[selectedDayIndex] || null;
+  const selectedDay = relevantDays[selectedDayIndex] || null;
   const activitiesWithStatus = getActivitiesWithStatus(selectedDay);
+
+  // Find today's index or first upcoming day - only run once when schedule loads
+  useEffect(() => {
+    if (!schedule) return;
+
+    const days = relevantDays;
+    if (days.length === 0) return;
+
+    const todayIndex = days.findIndex((day) => isToday(parseISO(day.date)));
+    if (todayIndex !== -1) {
+      setSelectedDayIndex(todayIndex);
+    } else {
+      const futureIndex = days.findIndex((day) => isFuture(parseISO(day.date)));
+      if (futureIndex !== -1) {
+        setSelectedDayIndex(futureIndex);
+      }
+    }
+  }, [schedule?.tripId]);
 
   const handleDeleteTrip = useCallback(async () => {
     const doDelete = async () => {
@@ -112,9 +137,32 @@ export default function ScheduleView() {
   if (loading) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-          <Body color="muted">Loading schedule...</Body>
+        {/* Header skeleton */}
+        <View
+          style={{
+            paddingHorizontal: 24,
+            paddingTop: 12,
+            paddingBottom: 16,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: 16,
+            }}
+          >
+            <Pressable onPress={() => router.back()} style={{ paddingVertical: 4 }}>
+              <Text style={{ color: colors.mutedForeground, fontSize: 16 }}>
+                ← Back
+              </Text>
+            </Pressable>
+          </View>
         </View>
+        <ScheduleSkeleton />
       </SafeAreaView>
     );
   }
@@ -275,19 +323,26 @@ export default function ScheduleView() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: 16, paddingVertical: 12 }}
         >
-          {schedule.days.map((day, index) => {
+          {relevantDays.map((day, index) => {
             const isSelected = index === selectedDayIndex;
             const dayDate = parseISO(day.date);
             const isTodayDate = isToday(dayDate);
             const isPastDate = isPast(dayDate) && !isTodayDate;
-            const hasFlight = day.hasFlight;
+            const isDeparture = !!day.flightInfo?.departureTime;
+            const isArrival = !!day.flightInfo?.arrivalTime;
+            const isSameDayFlight = isDeparture && isArrival;
+
+            // Determine flight emoji: ✈️ for same-day, 🛫 for departure only, 🛬 for arrival only
+            const flightEmoji = isSameDayFlight ? '✈️' : isDeparture ? '🛫' : isArrival ? '🛬' : null;
 
             return (
               <Pressable
                 key={day.date}
                 onPress={() => setSelectedDayIndex(index)}
                 style={{
-                  paddingHorizontal: 16,
+                  minWidth: 52,
+                  alignItems: 'center',
+                  paddingHorizontal: 12,
                   paddingVertical: 10,
                   marginRight: 8,
                   borderWidth: isSelected ? 2 : 1,
@@ -300,23 +355,17 @@ export default function ScheduleView() {
                   opacity: isPastDate ? 0.6 : 1,
                 }}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '500',
-                      color: isSelected ? colors.accent : colors.mutedForeground,
-                      textTransform: 'uppercase',
-                      letterSpacing: 0.5,
-                    }}
-                  >
-                    {format(dayDate, 'EEE')}
-                  </Text>
-                  {/* Flight indicator */}
-                  {hasFlight && (
-                    <Text style={{ fontSize: 10 }}>✈️</Text>
-                  )}
-                </View>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '500',
+                    color: isSelected ? colors.accent : colors.mutedForeground,
+                    textTransform: 'uppercase',
+                    letterSpacing: 0.5,
+                  }}
+                >
+                  {format(dayDate, 'EEE')}
+                </Text>
                 <Text
                   style={{
                     fontSize: 18,
@@ -326,14 +375,17 @@ export default function ScheduleView() {
                 >
                   {format(dayDate, 'd')}
                 </Text>
-                {isTodayDate && (
+                {/* Flight indicator below date */}
+                {flightEmoji && (
+                  <Text style={{ fontSize: 12, marginTop: 2 }}>{flightEmoji}</Text>
+                )}
+                {isTodayDate && !flightEmoji && (
                   <View
                     style={{
                       width: 6,
                       height: 6,
                       borderRadius: 3,
                       backgroundColor: colors.accent,
-                      alignSelf: 'center',
                       marginTop: 4,
                     }}
                   />

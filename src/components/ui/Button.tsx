@@ -1,10 +1,5 @@
-import { Pressable, Text, View, TextStyle, ViewStyle, ActivityIndicator } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
-  interpolate,
-} from 'react-native-reanimated';
+import { Pressable, Text, View, ViewStyle, ActivityIndicator } from 'react-native';
+import { useState } from 'react';
 import { useTheme } from '@/src/context/ThemeContext';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost';
@@ -20,8 +15,6 @@ interface ButtonProps {
   fullWidth?: boolean;
 }
 
-const AnimatedView = Animated.createAnimatedComponent(View);
-
 export function Button({
   title,
   onPress,
@@ -32,31 +25,7 @@ export function Button({
   fullWidth = false,
 }: ButtonProps) {
   const { colors } = useTheme();
-  const pressed = useSharedValue(0);
-
-  const handlePressIn = () => {
-    pressed.value = withTiming(1, { duration: 150 });
-  };
-
-  const handlePressOut = () => {
-    pressed.value = withTiming(0, { duration: 150 });
-  };
-
-  const underlineStyle = useAnimatedStyle(() => {
-    const scale = variant === 'primary'
-      ? interpolate(pressed.value, [0, 1], [1, 1.1])
-      : interpolate(pressed.value, [0, 1], [0, 1]);
-
-    return {
-      transform: [{ scaleX: scale }],
-    };
-  });
-
-  const containerStyle = useAnimatedStyle(() => {
-    return {
-      transform: [{ translateY: interpolate(pressed.value, [0, 1], [0, 1]) }],
-    };
-  });
+  const [pressed, setPressed] = useState(false);
 
   const sizeStyles: Record<ButtonSize, { paddingVertical: number; fontSize: number }> = {
     sm: { paddingVertical: 8, fontSize: 14 },
@@ -98,21 +67,21 @@ export function Button({
   return (
     <Pressable
       onPress={onPress}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
       disabled={disabled || loading}
     >
-      <AnimatedView
+      <View
         style={[
-          containerStyle,
           {
             backgroundColor: getBackgroundColor(),
             paddingVertical: sizeStyles[size].paddingVertical,
             paddingHorizontal: variant === 'primary' ? 24 : variant === 'secondary' ? 24 : 16,
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: disabled ? 0.5 : 1,
+            opacity: disabled ? 0.5 : pressed ? 0.8 : 1,
             width: fullWidth ? '100%' : 'auto',
+            transform: [{ translateY: pressed ? 1 : 0 }],
           },
           getBorderStyle(),
         ]}
@@ -133,21 +102,18 @@ export function Button({
               {title}
             </Text>
             {variant !== 'primary' && (
-              <AnimatedView
-                style={[
-                  underlineStyle,
-                  {
-                    height: 2,
-                    backgroundColor: colors.accent,
-                    marginTop: 4,
-                    width: '100%',
-                  },
-                ]}
+              <View
+                style={{
+                  height: 2,
+                  backgroundColor: colors.accent,
+                  marginTop: 4,
+                  width: pressed ? '100%' : '0%',
+                }}
               />
             )}
           </View>
         )}
-      </AnimatedView>
+      </View>
     </Pressable>
   );
 }

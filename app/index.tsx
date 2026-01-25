@@ -11,6 +11,7 @@ import {
   Body,
   Caption,
 } from '@/src/components/ui/Typography';
+import { DashboardSkeleton } from '@/src/components/ui/Skeleton';
 import {
   getTripOrigin,
   getTripFinalDestination,
@@ -25,7 +26,7 @@ export default function Dashboard() {
   const { schedule, getProgress, getUpcomingActivities } = useSchedule(activeTrip?.id);
 
   const progress = getProgress();
-  const upcomingActivities = getUpcomingActivities(3);
+  const upcomingActivities = getUpcomingActivities(2);
   const activeTripSummary = activeTrip ? getTripSummary(activeTrip) : null;
 
   // Get first flight date for countdown
@@ -53,12 +54,11 @@ export default function Dashboard() {
         </View>
 
         {/* Main Content */}
-        <View style={{ paddingHorizontal: 24, paddingTop: 32 }}>
-          {loading ? (
-            <View style={{ paddingVertical: 80, alignItems: 'center' }}>
-              <Body color="muted">Loading...</Body>
-            </View>
-          ) : activeTrip && origin && destination ? (
+        {loading ? (
+          <DashboardSkeleton />
+        ) : (
+          <View style={{ paddingHorizontal: 24, paddingTop: 32 }}>
+          {activeTrip && origin && destination ? (
             /* Active Trip Card */
             <View>
               <Pressable
@@ -374,7 +374,8 @@ export default function Dashboard() {
               })}
             </View>
           )}
-        </View>
+          </View>
+        )}
 
         {/* Create Trip FAB (when there's an active trip) */}
         {activeTrip && (

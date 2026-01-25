@@ -4,18 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Unlag is a jet lag solving mobile app built with Expo, React Native, and TypeScript. Users enter flight details (airport codes, date, prep days) and receive a personalized schedule with light exposure, sleep timing, caffeine cutoffs, and melatonin recommendations.
+Unlag is a jet lag solving mobile app built with Expo, React Native, and TypeScript. Users enter flight details (airport codes, dates, times, prep days) and receive a personalized schedule with light exposure, sleep timing, caffeine cutoffs, and melatonin recommendations. Supports multi-leg trips (one-way, round-trip, multi-city) with different algorithm modes.
 
 ## Development Commands
 
 ```bash
-# Start the development server
-npm start
-
-# Platform-specific development
-npm run ios       # Start iOS simulator
-npm run android   # Start Android emulator
-npm run web       # Start web browser
+npm start          # Start Expo dev server
+npm run ios        # Start iOS simulator
+npm run android    # Start Android emulator
+npm run web        # Start web browser
 ```
 
 ## Architecture
@@ -31,58 +28,60 @@ app/                      # Expo Router screens (file-based routing)
 └── schedule/[tripId].tsx # Schedule timeline view
 
 src/
-├── components/
-│   └── ui/               # Reusable UI: Button, Input, Typography, Card, AirportPicker
-├── context/
-│   └── ThemeContext.tsx  # Theme state (light/dark/system)
+├── components/ui/        # Reusable UI: Button, Input, Typography, Card, AirportPicker
+├── context/ThemeContext.tsx
 ├── hooks/                # useTrips, useSchedule, useAirports, useNotifications, useTheme
 ├── services/
 │   ├── storage.ts        # AsyncStorage CRUD operations
 │   ├── jetLagAlgorithm.ts # Core schedule generation logic
 │   └── notifications.ts  # Expo notifications setup
-├── types/index.ts        # TypeScript interfaces (Trip, Schedule, Activity, etc.)
-├── data/airports.json    # 100+ airports with IATA codes and timezones
-└── theme/colors.ts       # Color tokens for light/dark mode
+├── types/index.ts        # TypeScript interfaces
+└── data/airports.json    # 100+ airports with IATA codes and timezones
 ```
-
-### Key Files
-
-| File | Purpose |
-|------|---------|
-| `src/services/jetLagAlgorithm.ts` | Core business logic - generates schedule based on timezone shift, direction (eastward/westward), and user preferences |
-| `src/types/index.ts` | All TypeScript interfaces: Trip, Schedule, ScheduledActivity, Airport, UserSettings |
-| `src/hooks/useTrips.ts` | Trip CRUD with schedule generation on create |
-| `src/hooks/useSchedule.ts` | Schedule state, activity completion tracking, progress calculation |
 
 ### Data Flow
 
-1. User creates trip via `useTrips.createTrip()` with airport codes, date, prep days
-2. `jetLagAlgorithm.generateSchedule()` calculates timezone shift and creates activities
-3. Trip and schedule saved to AsyncStorage
-4. Schedule view displays day-by-day timeline via `useSchedule()`
-5. Activities can be marked complete, persisted to storage
+1. User creates trip via `useTrips.createTrip()` with `CreateTripInput` (legs array, prep days, algorithm mode)
+2. `jetLagAlgorithm.generateSchedule()` calculates timezone shifts and creates activities per leg
+3. Trip and schedule saved to AsyncStorage (keyed by `@unlag/*`)
+4. Schedule view displays day-by-day timeline via `useSchedule(tripId)`
+5. Activity completion tracked automatically based on current time vs scheduled time
 
-### Jet Lag Algorithm
+### Multi-Leg Trip System
 
-The algorithm generates activities based on:
-- **Direction**: Eastward travel advances sleep (seek morning light), westward delays (seek evening light)
+Trips support multiple flight legs with two stop types:
+- **layover**: Short stops (<24hrs) - generates minimal rest activities
+- **stay**: Longer stops - generates full adjustment activities
+
+Algorithm modes in `src/types/index.ts`:
+- `cumulative`: Track total timezone shift across all legs (default)
+- `per-leg`: Calculate adjustment separately for each leg
+- `final-destination`: Only optimize for the final destination timezone
+
+### Jet Lag Algorithm (`src/services/jetLagAlgorithm.ts`)
+
+Generates activities based on:
+- **Direction**: Eastward = advance sleep (morning light), Westward = delay sleep (evening light)
 - **Adjustment rate**: 1 hour per day
-- **Activities per day**: light_seek, light_avoid, sleep_start, sleep_end, caffeine_cutoff, melatonin
+- **Buffer periods**: Pre/post flight hours mark activities as optional
+- **Activity types**: `light_seek`, `light_avoid`, `sleep_start`, `sleep_end`, `caffeine_cutoff`, `melatonin`, `flight`
+
+### Backward Compatibility
+
+The codebase includes helper functions (`getTripOrigin`, `getTripFinalDestination`, `getTripStartDate`, `getTripEndDate` in `src/types/index.ts`) that handle both the old single-airport trip format and the new multi-leg format.
 
 ## Design System
 
-Using Bold Typography design system with NativeWind (Tailwind for React Native):
+Using NativeWind (Tailwind for React Native) with bold typography design:
 
-| Token | Dark Mode | Light Mode |
-|-------|-----------|------------|
+| Token | Dark | Light |
+|-------|------|-------|
 | Background | #0A0A0A | #FAFAFA |
 | Foreground | #FAFAFA | #0A0A0A |
 | Accent | #FF3D00 | #FF3D00 |
-| Border | #262626 | #E5E5E5 |
 
 - **Border radius**: 0px everywhere (sharp corners)
-- **Typography**: Large headlines with tight letter-spacing
-- **Buttons**: Animated underline effect
+- **Typography**: Large headlines with tight letter-spacing (`tailwind.config.js`)
 
 ## Configuration Files
 

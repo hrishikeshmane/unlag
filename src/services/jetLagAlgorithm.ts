@@ -1,4 +1,4 @@
-import { v4 as uuidv4 } from 'uuid';
+import * as Crypto from 'expo-crypto';
 import {
   format,
   addDays,
@@ -83,7 +83,7 @@ function createActivity(
 ): ScheduledActivity {
   const template = ACTIVITY_TEMPLATES[type];
   return {
-    id: `${tripId}-${uuidv4().slice(0, 8)}`,
+    id: `${tripId}-${Crypto.randomUUID().slice(0, 8)}`,
     tripId,
     legId,
     type,

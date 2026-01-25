@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { v4 as uuidv4 } from 'uuid';
+import * as Crypto from 'expo-crypto';
 import { parseISO } from 'date-fns';
 import {
   Trip,
@@ -51,7 +51,7 @@ export function useTrips() {
       }
 
       return {
-        id: uuidv4(),
+        id: Crypto.randomUUID(),
         departureAirport,
         arrivalAirport,
         departureDate: input.departureDate,
@@ -95,7 +95,7 @@ export function useTrips() {
         );
 
         // Create trip ID
-        const tripId = uuidv4();
+        const tripId = Crypto.randomUUID();
         const now = new Date().toISOString();
 
         // Create trip
