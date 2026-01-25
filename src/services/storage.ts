@@ -12,6 +12,7 @@ const STORAGE_KEYS = {
   SCHEDULES: '@unlag/schedules',
   SETTINGS: '@unlag/settings',
   COMPLETED_ACTIVITIES: '@unlag/completed_activities',
+  NOTIFICATION_PERMISSION: '@unlag/notification_permission',
 } as const;
 
 // ============ Trips ============
@@ -169,6 +170,30 @@ export async function clearCompletedActivitiesForTrip(tripId: string): Promise<v
     );
   } catch (error) {
     console.error('Failed to clear completed activities:', error);
+    throw error;
+  }
+}
+
+// ============ Notification Permission ============
+
+export async function getCachedNotificationPermission(): Promise<boolean | null> {
+  try {
+    const data = await AsyncStorage.getItem(STORAGE_KEYS.NOTIFICATION_PERMISSION);
+    return data ? JSON.parse(data) : null;
+  } catch (error) {
+    console.error('Failed to get cached notification permission:', error);
+    return null;
+  }
+}
+
+export async function setCachedNotificationPermission(granted: boolean): Promise<void> {
+  try {
+    await AsyncStorage.setItem(
+      STORAGE_KEYS.NOTIFICATION_PERMISSION,
+      JSON.stringify(granted)
+    );
+  } catch (error) {
+    console.error('Failed to cache notification permission:', error);
     throw error;
   }
 }
