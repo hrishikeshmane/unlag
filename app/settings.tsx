@@ -25,6 +25,7 @@ export default function Settings() {
     pendingCount,
     requestPermission,
     cancelAllNotifications,
+    sendTestNotification,
   } = useNotifications();
 
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
@@ -209,6 +210,33 @@ export default function Settings() {
 
         {/* Notifications */}
         <SettingsSection title="Notifications">
+          {/* Warning if notifications are disabled */}
+          {permissionGranted === false && (
+            <View
+              style={{
+                backgroundColor: colors.muted,
+                borderWidth: 1,
+                borderColor: colors.accent,
+                padding: 12,
+                marginBottom: 16,
+              }}
+            >
+              <Text
+                style={{
+                  color: colors.accent,
+                  fontSize: 14,
+                  fontWeight: '600',
+                  marginBottom: 4,
+                }}
+              >
+                Notifications Disabled
+              </Text>
+              <Text style={{ color: colors.mutedForeground, fontSize: 13 }}>
+                You won't receive schedule reminders. Enable notifications to get timely alerts for your jet lag activities.
+              </Text>
+            </View>
+          )}
+
           <SettingsRow
             label="Enable Notifications"
             description={
@@ -262,6 +290,36 @@ export default function Settings() {
               ))}
             </View>
           </SettingsRow>
+
+          {/* Test Notification Button */}
+          {settings.notificationsEnabled && permissionGranted && (
+            <View style={{ marginTop: 16 }}>
+              <Pressable
+                onPress={sendTestNotification}
+                style={{
+                  paddingVertical: 14,
+                  paddingHorizontal: 16,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                  backgroundColor: colors.muted,
+                }}
+              >
+                <Text
+                  style={{
+                    color: colors.foreground,
+                    fontSize: 16,
+                    textAlign: 'center',
+                    fontWeight: '500',
+                  }}
+                >
+                  Send Test Notification
+                </Text>
+              </Pressable>
+              <Caption color="muted" style={{ marginTop: 8, textAlign: 'center' }}>
+                Sends a test notification in 5 seconds
+              </Caption>
+            </View>
+          )}
         </SettingsSection>
 
         {/* Sleep Schedule */}

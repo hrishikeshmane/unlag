@@ -4,6 +4,7 @@ import { format, parseISO, differenceInDays } from 'date-fns';
 import { useTheme } from '@/src/context/ThemeContext';
 import { useTrips } from '@/src/hooks/useTrips';
 import { useSchedule } from '@/src/hooks/useSchedule';
+import { useInAppReminders } from '@/src/hooks/useInAppReminders';
 import { Button } from '@/src/components/ui/Button';
 import {
   H1,
@@ -24,6 +25,9 @@ export default function Dashboard() {
   const activeTrip = getActiveTrip();
   const pastTrips = getPastTrips();
   const { schedule, getProgress, getUpcomingActivities } = useSchedule(activeTrip?.id);
+
+  // Enable in-app reminders (they only work when notifications are disabled)
+  useInAppReminders(true);
 
   const progress = getProgress();
   const upcomingActivities = getUpcomingActivities(2);

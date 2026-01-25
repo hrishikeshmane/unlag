@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { router } from 'expo-router';
+import { Alert } from 'react-native';
 import * as notificationService from '@/src/services/notifications';
 import { Schedule } from '@/src/types';
 
@@ -43,15 +44,33 @@ export function useNotifications() {
     async (schedule: Schedule, advanceMinutes: number = 15) => {
       if (!permissionGranted) {
         const granted = await requestPermission();
-        if (!granted) return new Map();
+        if (!granted) {
+          Alert.alert(
+            'Notifications Disabled',
+            'Please enable notifications in settings to receive schedule reminders.'
+          );
+          return new Map();
+        }
       }
 
-      const ids = await notificationService.scheduleAllNotifications(
+      const result = await notificationService.scheduleAllNotifications(
         schedule,
         advanceMinutes
       );
+
       await updatePendingCount();
-      return ids;
+
+      // Show error alert if there were failures
+      if (result.errors.length > 0) {
+        const errorMessage =
+          result.successCount === 0
+            ? 'Failed to schedule any notifications. Please try again.'
+            : `Scheduled ${result.successCount} of ${result.totalCount} notifications. Some activities may not have reminders.`;
+
+        Alert.alert('Notification Scheduling Issue', errorMessage);
+      }
+
+      return result.notificationIds;
     },
     [permissionGranted, requestPermission, updatePendingCount]
   );
@@ -69,6 +88,34 @@ export function useNotifications() {
     await updatePendingCount();
   }, [updatePendingCount]);
 
+  const sendTestNotification = useCallback(async () => {
+    try {
+      if (!permissionGranted) {
+        const granted = await requestPermission();
+        if (!granted) {
+          Alert.alert(
+            'Notifications Disabled',
+            'Please enable notifications to test this feature.'
+          );
+          return false;
+        }
+      }
+
+      await notificationService.scheduleTestNotification(5);
+      Alert.alert(
+        'Test Notification Scheduled',
+        'You should receive a test notification in 5 seconds.'
+      );
+      return true;
+    } catch (error) {
+      Alert.alert(
+        'Test Failed',
+        error instanceof Error ? error.message : 'Failed to send test notification'
+      );
+      return false;
+    }
+  }, [permissionGranted, requestPermission]);
+
   return {
     permissionGranted,
     pendingCount,
@@ -78,5 +125,6 @@ export function useNotifications() {
     cancelTripNotifications,
     cancelAllNotifications,
     updatePendingCount,
+    sendTestNotification,
   };
 }

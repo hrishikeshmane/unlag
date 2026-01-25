@@ -2,6 +2,10 @@ import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { ScheduledActivity, Schedule } from '@/src/types';
+import {
+  getCachedNotificationPermission,
+  setCachedNotificationPermission,
+} from './storage';
 
 // Check if we're running on a platform that supports notifications
 const isNotificationSupported = Platform.OS !== 'web';
@@ -25,11 +29,13 @@ if (isNotificationSupported) {
 export async function requestNotificationPermissions(): Promise<boolean> {
   if (!isNotificationSupported) {
     console.warn('Notifications not supported on web');
+    await setCachedNotificationPermission(false);
     return false;
   }
 
   if (!Device.isDevice) {
     console.warn('Push notifications only work on physical devices');
+    await setCachedNotificationPermission(false);
     return false;
   }
 
@@ -41,105 +47,189 @@ export async function requestNotificationPermissions(): Promise<boolean> {
     finalStatus = status;
   }
 
-  if (finalStatus !== 'granted') {
-    return false;
+  const granted = finalStatus === 'granted';
+  await setCachedNotificationPermission(granted);
+
+  if (granted) {
+    // Set up Android notification channel
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('schedule', {
+        name: 'Schedule Reminders',
+        importance: Notifications.AndroidImportance.HIGH,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#FF3D00',
+      });
+    }
   }
 
-  // Set up Android notification channel
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('schedule', {
-      name: 'Schedule Reminders',
-      importance: Notifications.AndroidImportance.HIGH,
-      vibrationPattern: [0, 250, 250, 250],
-      lightColor: '#FF3D00',
-    });
-  }
-
-  return true;
+  return granted;
 }
 
 /**
  * Check if notifications are enabled
  */
-export async function areNotificationsEnabled(): Promise<boolean> {
+export async function areNotificationsEnabled(useCache: boolean = true): Promise<boolean> {
   if (!isNotificationSupported) {
     return false;
   }
+
+  // Use cached value if available and requested
+  if (useCache) {
+    const cached = await getCachedNotificationPermission();
+    if (cached !== null) {
+      return cached;
+    }
+  }
+
+  // Check actual permission status
   const { status } = await Notifications.getPermissionsAsync();
-  return status === 'granted';
+  const granted = status === 'granted';
+
+  // Update cache
+  await setCachedNotificationPermission(granted);
+
+  return granted;
 }
 
 /**
- * Schedule a notification for an activity
+ * Schedule a notification for an activity with retry logic
  */
 export async function scheduleActivityNotification(
   activity: ScheduledActivity,
-  advanceMinutes: number = 15
+  advanceMinutes: number = 15,
+  retryCount: number = 3
 ): Promise<string | null> {
   if (!isNotificationSupported) {
     return null;
   }
 
-  try {
-    const triggerDate = new Date(activity.scheduledTime);
-    triggerDate.setMinutes(triggerDate.getMinutes() - advanceMinutes);
+  const triggerDate = new Date(activity.scheduledTime);
+  triggerDate.setMinutes(triggerDate.getMinutes() - advanceMinutes);
 
-    // Don't schedule notifications in the past
-    if (triggerDate <= new Date()) {
-      return null;
-    }
-
-    const notificationId = await Notifications.scheduleNotificationAsync({
-      content: {
-        title: activity.title,
-        body: activity.description,
-        data: {
-          tripId: activity.tripId,
-          activityId: activity.id,
-          type: activity.type,
-        },
-        sound: true,
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: triggerDate,
-        channelId: Platform.OS === 'android' ? 'schedule' : undefined,
-      },
-    });
-
-    return notificationId;
-  } catch (error) {
-    console.error('Failed to schedule notification:', error);
+  // Don't schedule notifications in the past
+  if (triggerDate <= new Date()) {
     return null;
   }
-}
 
-/**
- * Schedule all notifications for a schedule
- */
-export async function scheduleAllNotifications(
-  schedule: Schedule,
-  advanceMinutes: number = 15
-): Promise<Map<string, string>> {
-  const notificationIds = new Map<string, string>();
+  // Retry logic
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= retryCount; attempt++) {
+    try {
+      const notificationId = await Notifications.scheduleNotificationAsync({
+        content: {
+          title: activity.title,
+          body: activity.description,
+          data: {
+            tripId: activity.tripId,
+            activityId: activity.id,
+            type: activity.type,
+          },
+          sound: true,
+        },
+        trigger: {
+          type: Notifications.SchedulableTriggerInputTypes.DATE,
+          date: triggerDate,
+          channelId: Platform.OS === 'android' ? 'schedule' : undefined,
+        },
+      });
 
-  if (!isNotificationSupported) {
-    return notificationIds;
-  }
+      return notificationId;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error('Unknown error');
+      console.error(`Failed to schedule notification (attempt ${attempt}/${retryCount}):`, error);
 
-  for (const day of schedule.days) {
-    for (const activity of day.activities) {
-      const notificationId = await scheduleActivityNotification(
-        activity,
-        advanceMinutes
-      );
-      if (notificationId) {
-        notificationIds.set(activity.id, notificationId);
+      // Wait before retrying (exponential backoff)
+      if (attempt < retryCount) {
+        await new Promise((resolve) => setTimeout(resolve, Math.pow(2, attempt) * 100));
       }
     }
   }
 
-  return notificationIds;
+  // All retries failed
+  if (lastError) {
+    throw lastError;
+  }
+
+  return null;
+}
+
+export interface NotificationScheduleResult {
+  notificationIds: Map<string, string>;
+  errors: Array<{
+    activityId: string;
+    activityTitle: string;
+    error: string;
+  }>;
+  successCount: number;
+  totalCount: number;
+}
+
+/**
+ * Schedule all notifications for a schedule with batching
+ */
+export async function scheduleAllNotifications(
+  schedule: Schedule,
+  advanceMinutes: number = 15
+): Promise<NotificationScheduleResult> {
+  const notificationIds = new Map<string, string>();
+  const errors: NotificationScheduleResult['errors'] = [];
+  let totalCount = 0;
+  const MAX_BATCH_SIZE = 100; // iOS limit for scheduled notifications
+
+  if (!isNotificationSupported) {
+    return {
+      notificationIds,
+      errors: [],
+      successCount: 0,
+      totalCount: 0,
+    };
+  }
+
+  // Collect all activities
+  const allActivities: ScheduledActivity[] = [];
+  for (const day of schedule.days) {
+    allActivities.push(...day.activities);
+  }
+
+  totalCount = allActivities.length;
+
+  // Process in batches
+  for (let i = 0; i < allActivities.length; i += MAX_BATCH_SIZE) {
+    const batch = allActivities.slice(i, Math.min(i + MAX_BATCH_SIZE, allActivities.length));
+
+    // Schedule notifications in the current batch
+    for (const activity of batch) {
+      try {
+        const notificationId = await scheduleActivityNotification(
+          activity,
+          advanceMinutes
+        );
+        if (notificationId) {
+          notificationIds.set(activity.id, notificationId);
+        }
+      } catch (error) {
+        errors.push({
+          activityId: activity.id,
+          activityTitle: activity.title,
+          error: error instanceof Error ? error.message : 'Failed to schedule notification',
+        });
+      }
+    }
+
+    // If we've hit the max batch size and there are more to schedule,
+    // cancel old notifications to make room
+    if (notificationIds.size >= MAX_BATCH_SIZE && i + MAX_BATCH_SIZE < allActivities.length) {
+      console.warn(`Reached ${MAX_BATCH_SIZE} notification limit. Later activities may not have reminders.`);
+      break; // Stop scheduling more to avoid hitting system limits
+    }
+  }
+
+  return {
+    notificationIds,
+    errors,
+    successCount: notificationIds.size,
+    totalCount,
+  };
 }
 
 /**
@@ -205,6 +295,42 @@ export async function getPendingNotificationCount(): Promise<number> {
 
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   return scheduled.length;
+}
+
+/**
+ * Schedule a test notification
+ */
+export async function scheduleTestNotification(delaySeconds: number = 5): Promise<boolean> {
+  if (!isNotificationSupported) {
+    throw new Error('Notifications not supported on this platform');
+  }
+
+  if (!Device.isDevice) {
+    throw new Error('Test notifications only work on physical devices');
+  }
+
+  try {
+    const triggerDate = new Date();
+    triggerDate.setSeconds(triggerDate.getSeconds() + delaySeconds);
+
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Test Notification',
+        body: `Your jet lag reminders will look like this. This notification was scheduled ${delaySeconds} seconds ago.`,
+        sound: true,
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.DATE,
+        date: triggerDate,
+        channelId: Platform.OS === 'android' ? 'schedule' : undefined,
+      },
+    });
+
+    return true;
+  } catch (error) {
+    console.error('Failed to schedule test notification:', error);
+    throw error;
+  }
 }
 
 /**
