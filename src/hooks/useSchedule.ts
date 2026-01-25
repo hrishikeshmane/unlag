@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { isPast } from 'date-fns';
 import { Schedule, DaySchedule, ScheduledActivity } from '@/src/types';
 import * as storage from '@/src/services/storage';
@@ -18,7 +18,7 @@ export function useSchedule(tripId: string | undefined) {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
-  const [, setTick] = useState(0); // Force re-render for time updates
+  const [currentTime, setCurrentTime] = useState(() => new Date());
 
   // Load schedule
   useEffect(() => {
@@ -31,10 +31,11 @@ export function useSchedule(tripId: string | undefined) {
     loadSchedule(tripId);
   }, [tripId]);
 
-  // Update progress every minute
+  // Update current time every minute - this will only trigger re-renders of components
+  // that actually use time-dependent data (progress, activity status)
   useEffect(() => {
     const interval = setInterval(() => {
-      setTick((t) => t + 1);
+      setCurrentTime(new Date());
     }, 60000); // Update every minute
 
     return () => clearInterval(interval);
@@ -120,7 +121,9 @@ export function useSchedule(tripId: string | undefined) {
     []
   );
 
-  const getProgress = useCallback((): { completed: number; total: number; percentage: number } => {
+  // Memoize progress calculation to avoid recalculating on every render
+  // Only recalculate when schedule or currentTime changes
+  const getProgress = useMemo((): { completed: number; total: number; percentage: number } => {
     if (!schedule) return { completed: 0, total: 0, percentage: 0 };
 
     let total = 0;
@@ -140,7 +143,7 @@ export function useSchedule(tripId: string | undefined) {
       total,
       percentage: total > 0 ? Math.round((completed / total) * 100) : 0,
     };
-  }, [schedule]);
+  }, [schedule, currentTime]);
 
   return {
     schedule,

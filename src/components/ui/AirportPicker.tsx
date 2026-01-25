@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,10 +9,12 @@ import {
   SafeAreaView,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { useTheme } from '@/src/context/ThemeContext';
 import { useAirports } from '@/src/hooks/useAirports';
 import { Airport } from '@/src/types';
+import { AirportSearchSkeleton } from './Skeleton';
 
 interface AirportPickerProps {
   label: string;
@@ -31,12 +33,40 @@ export function AirportPicker({
 }: AirportPickerProps) {
   const { colors } = useTheme();
   const [isOpen, setIsOpen] = useState(false);
+  const [localSearchQuery, setLocalSearchQuery] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
   const { searchQuery, setSearchQuery, searchResults } = useAirports();
+  const debounceTimerRef = useRef<NodeJS.Timeout>();
+
+  // Debounced search
+  useEffect(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+    }
+
+    if (localSearchQuery.length >= 2) {
+      setIsSearching(true);
+      debounceTimerRef.current = setTimeout(() => {
+        setSearchQuery(localSearchQuery);
+        setIsSearching(false);
+      }, 300);
+    } else {
+      setSearchQuery('');
+      setIsSearching(false);
+    }
+
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [localSearchQuery, setSearchQuery]);
 
   const handleSelect = useCallback(
     (airport: Airport) => {
       onSelect(airport);
       setIsOpen(false);
+      setLocalSearchQuery('');
       setSearchQuery('');
     },
     [onSelect, setSearchQuery]
@@ -44,6 +74,7 @@ export function AirportPicker({
 
   const handleClose = useCallback(() => {
     setIsOpen(false);
+    setLocalSearchQuery('');
     setSearchQuery('');
   }, [setSearchQuery]);
 
@@ -225,26 +256,41 @@ export function AirportPicker({
                 borderBottomColor: colors.border,
               }}
             >
-              <TextInput
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search by city, airport name, or code..."
-                placeholderTextColor={colors.mutedForeground}
-                autoFocus
-                style={{
-                  backgroundColor: colors.input,
-                  color: colors.foreground,
-                  fontSize: 16,
-                  paddingHorizontal: 16,
-                  paddingVertical: 12,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                }}
-              />
+              <View style={{ position: 'relative' }}>
+                <TextInput
+                  value={localSearchQuery}
+                  onChangeText={setLocalSearchQuery}
+                  placeholder="Search by city, airport name, or code..."
+                  placeholderTextColor={colors.mutedForeground}
+                  autoFocus
+                  style={{
+                    backgroundColor: colors.input,
+                    color: colors.foreground,
+                    fontSize: 16,
+                    paddingHorizontal: 16,
+                    paddingVertical: 12,
+                    paddingRight: isSearching ? 48 : 16,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                  }}
+                />
+                {isSearching && (
+                  <View
+                    style={{
+                      position: 'absolute',
+                      right: 16,
+                      top: '50%',
+                      transform: [{ translateY: -10 }],
+                    }}
+                  >
+                    <ActivityIndicator size="small" color={colors.accent} />
+                  </View>
+                )}
+              </View>
             </View>
 
             {/* Results */}
-            {searchQuery.length < 2 ? (
+            {localSearchQuery.length < 2 ? (
               <View
                 style={{
                   flex: 1,
@@ -263,6 +309,8 @@ export function AirportPicker({
                   Type at least 2 characters to search
                 </Text>
               </View>
+            ) : isSearching ? (
+              <AirportSearchSkeleton />
             ) : searchResults.length === 0 ? (
               <View
                 style={{
@@ -279,7 +327,7 @@ export function AirportPicker({
                     textAlign: 'center',
                   }}
                 >
-                  No airports found for "{searchQuery}"
+                  No airports found for "{localSearchQuery}"
                 </Text>
               </View>
             ) : (

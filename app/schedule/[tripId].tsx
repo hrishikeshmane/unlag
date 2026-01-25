@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   SafeAreaView,
   Alert,
   Platform,
+  FlatList,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { format, parseISO, isToday, isPast, isFuture } from 'date-fns';
@@ -163,6 +164,34 @@ export default function ScheduleView() {
           </View>
         </View>
         <ScheduleSkeleton />
+      </SafeAreaView>
+    );
+  }
+
+  if (error) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        {/* Header */}
+        <View
+          style={{
+            paddingHorizontal: 24,
+            paddingTop: 12,
+            paddingBottom: 16,
+            borderBottomWidth: 1,
+            borderBottomColor: colors.border,
+          }}
+        >
+          <Pressable onPress={() => router.back()} style={{ paddingVertical: 4 }}>
+            <Text style={{ color: colors.mutedForeground, fontSize: 16 }}>
+              ← Back
+            </Text>
+          </Pressable>
+        </View>
+        <ErrorState
+          title="Unable to load schedule"
+          message={error || "We couldn't generate your schedule. Please try again."}
+          onRetry={refresh}
+        />
       </SafeAreaView>
     );
   }
@@ -482,7 +511,8 @@ interface ActivityItemProps {
   colors: any;
 }
 
-function ActivityItem({
+// Memoized ActivityItem to prevent unnecessary re-renders
+const ActivityItem = memo(function ActivityItem({
   activity,
   isCompleted,
   isLast,
@@ -593,4 +623,4 @@ function ActivityItem({
       </View>
     </View>
   );
-}
+});
