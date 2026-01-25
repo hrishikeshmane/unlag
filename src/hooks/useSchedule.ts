@@ -123,7 +123,7 @@ export function useSchedule(tripId: string | undefined) {
 
   // Memoize progress calculation to avoid recalculating on every render
   // Only recalculate when schedule or currentTime changes
-  const getProgress = useMemo((): { completed: number; total: number; percentage: number } => {
+  const progressData = useMemo(() => {
     if (!schedule) return { completed: 0, total: 0, percentage: 0 };
 
     let total = 0;
@@ -144,6 +144,11 @@ export function useSchedule(tripId: string | undefined) {
       percentage: total > 0 ? Math.round((completed / total) * 100) : 0,
     };
   }, [schedule, currentTime]);
+
+  // Keep getProgress as a function for backward compatibility
+  const getProgress = useCallback((): { completed: number; total: number; percentage: number } => {
+    return progressData;
+  }, [progressData]);
 
   return {
     schedule,
