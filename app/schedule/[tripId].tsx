@@ -14,7 +14,7 @@ import { format, parseISO, isToday, isPast, isFuture, addDays, addHours, isSameD
 import { Sun, MoonStar, BedDouble, AlarmClock, Coffee, Pill, Plane, PlaneTakeoff, PlaneLanding, Check, Trash2 } from 'lucide-react-native';
 import type { LucideProps } from 'lucide-react-native';
 import { useTheme } from '@/src/context/ThemeContext';
-import { useAudio } from '@/src/context/AudioContext';
+
 import { useSchedule } from '@/src/hooks/useSchedule';
 import { useTrips } from '@/src/hooks/useTrips';
 import {
@@ -28,7 +28,6 @@ import { Button } from '@/src/components/ui/Button';
 import { H2, H3, Body, Caption } from '@/src/components/ui/Typography';
 import { ScheduleSkeleton } from '@/src/components/ui/Skeleton';
 import { ErrorState } from '@/src/components/ui/ErrorState';
-import { FloatingPlayButton } from '@/src/components/sleep-sanctuary/FloatingPlayButton';
 import { MiniPlayer } from '@/src/components/sleep-sanctuary/MiniPlayer';
 
 const ACTIVITY_COLORS: Record<ActivityType, string> = {
@@ -57,7 +56,6 @@ const SHOW_ALL_DATES = false;
 export default function ScheduleView() {
   const { tripId } = useLocalSearchParams<{ tripId: string }>();
   const { colors } = useTheme();
-  const { currentSound } = useAudio();
   const { trips, deleteTrip, getTripSummary } = useTrips();
   const {
     schedule,
@@ -594,7 +592,7 @@ export default function ScheduleView() {
       {/* Activities Timeline */}
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: currentSound ? 100 : 40 }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 100 }}
         showsVerticalScrollIndicator={false}
       >
         {activitiesWithStatus.length === 0 ? (
@@ -620,23 +618,10 @@ export default function ScheduleView() {
         )}
       </ScrollView>
 
-      {/* Mini Player - shows when audio is playing */}
-      {currentSound && (
-        <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
-          <MiniPlayer />
-        </View>
-      )}
-
-      {/* Floating Play Button - shows when no audio playing */}
-      {!currentSound && (
-        <FloatingPlayButton
-          style={{
-            position: 'absolute',
-            bottom: 24,
-            right: 24,
-          }}
-        />
-      )}
+      {/* Mini Player - always visible */}
+      <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
+        <MiniPlayer />
+      </View>
     </SafeAreaView>
   );
 }

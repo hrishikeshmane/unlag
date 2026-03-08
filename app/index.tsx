@@ -5,7 +5,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { format, parseISO, differenceInDays } from 'date-fns';
 import { Settings as SettingsIcon, Archive } from 'lucide-react-native';
 import { useTheme } from '@/src/context/ThemeContext';
-import { useAudio } from '@/src/context/AudioContext';
+
 import { useTrips } from '@/src/hooks/useTrips';
 import { useSchedule } from '@/src/hooks/useSchedule';
 import { useInAppReminders } from '@/src/hooks/useInAppReminders';
@@ -16,7 +16,6 @@ import {
   Caption,
 } from '@/src/components/ui/Typography';
 import { DashboardSkeleton } from '@/src/components/ui/Skeleton';
-import { FloatingPlayButton } from '@/src/components/sleep-sanctuary/FloatingPlayButton';
 import { MiniPlayer } from '@/src/components/sleep-sanctuary/MiniPlayer';
 import {
   getTripOrigin,
@@ -26,7 +25,6 @@ import {
 
 export default function Dashboard() {
   const { colors } = useTheme();
-  const { currentSound } = useAudio();
   const { trips, loading, getActiveTrip, getPastTrips, getTripSummary, refresh } = useTrips();
   const activeTrip = getActiveTrip();
   const pastTrips = getPastTrips();
@@ -395,23 +393,10 @@ export default function Dashboard() {
         )}
       </ScrollView>
 
-      {/* Mini Player - shows when audio is playing */}
-      {currentSound && (
-        <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
-          <MiniPlayer />
-        </View>
-      )}
-
-      {/* Floating Play Button - shows when no audio playing */}
-      {!currentSound && (
-        <FloatingPlayButton
-          style={{
-            position: 'absolute',
-            bottom: 24,
-            right: 24,
-          }}
-        />
-      )}
+      {/* Mini Player - always visible */}
+      <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
+        <MiniPlayer />
+      </View>
     </SafeAreaView>
   );
 }

@@ -1,6 +1,6 @@
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { router } from 'expo-router';
-import { Play, Pause, X } from 'lucide-react-native';
+import { Play, Pause, X, Music } from 'lucide-react-native';
 import { useTheme } from '@/src/context/ThemeContext';
 import { useAudio } from '@/src/context/AudioContext';
 import { SoundIcon } from '@/src/components/ui/SoundIcon';
@@ -13,17 +13,46 @@ export function MiniPlayer({ style }: MiniPlayerProps) {
   const { colors } = useTheme();
   const { isPlaying, currentSound, remainingSeconds, pause, resume, stop } = useAudio();
 
-  // Don't render if nothing is playing and no current sound
-  if (!currentSound) {
-    return null;
-  }
-
   const formatTime = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
+  // Idle state — no sound loaded
+  if (!currentSound) {
+    return (
+      <Pressable
+        onPress={() => router.push('/sleep-sanctuary')}
+        style={[
+          styles.container,
+          {
+            backgroundColor: colors.muted,
+            borderColor: colors.border,
+          },
+          style,
+        ]}
+        accessibilityLabel="Open sleep sounds"
+        accessibilityRole="button"
+      >
+        <View style={styles.info}>
+          <View style={styles.iconContainer}>
+            <Music size={22} color={colors.mutedForeground} />
+          </View>
+          <View style={styles.textContainer}>
+            <Text style={[styles.name, { color: colors.mutedForeground }]}>
+              Sleep Sounds
+            </Text>
+            <Text style={[styles.status, { color: colors.mutedForeground }]}>
+              Tap to play
+            </Text>
+          </View>
+        </View>
+      </Pressable>
+    );
+  }
+
+  // Active state — sound loaded
   return (
     <Pressable
       onPress={() => router.push('/sleep-sanctuary')}
@@ -41,7 +70,7 @@ export function MiniPlayer({ style }: MiniPlayerProps) {
       {/* Sound Info */}
       <View style={styles.info}>
         <View style={styles.iconContainer}>
-          <SoundIcon name={currentSound.icon} size={20} color={colors.foreground} />
+          <SoundIcon name={currentSound.icon} size={22} color={colors.foreground} />
         </View>
         <View style={styles.textContainer}>
           <Text style={[styles.name, { color: colors.foreground }]}>
@@ -72,9 +101,9 @@ export function MiniPlayer({ style }: MiniPlayerProps) {
           accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
         >
           {isPlaying ? (
-            <Pause size={16} color={colors.foreground} />
+            <Pause size={18} color={colors.foreground} />
           ) : (
-            <Play size={16} color={colors.foreground} />
+            <Play size={18} color={colors.foreground} />
           )}
         </Pressable>
 
@@ -87,7 +116,7 @@ export function MiniPlayer({ style }: MiniPlayerProps) {
           style={[styles.controlButton, { borderColor: colors.border }]}
           accessibilityLabel="Stop"
         >
-          <X size={16} color={colors.mutedForeground} />
+          <X size={18} color={colors.mutedForeground} />
         </Pressable>
       </View>
     </Pressable>
@@ -98,20 +127,20 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
     borderWidth: 1,
-    gap: 12,
+    gap: 16,
   },
   info: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
   },
   iconContainer: {
-    width: 20,
-    height: 20,
+    width: 22,
+    height: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -119,25 +148,25 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   name: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
   },
   status: {
     fontSize: 12,
-    marginTop: 2,
+    marginTop: 3,
   },
   timer: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   controls: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 10,
   },
   controlButton: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,

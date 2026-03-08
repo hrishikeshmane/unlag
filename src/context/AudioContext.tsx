@@ -128,6 +128,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
       fadeStartedRef.current = false;
 
       try {
+        // loadSound skips reload if same sound is already loaded
         await audioService.loadSound(sound);
         await audioService.setVolume(volume);
         await audioService.play();
@@ -144,13 +145,16 @@ export function AudioProvider({ children }: { children: ReactNode }) {
         savePreferences({ lastSoundId: sound.id });
       } catch (error) {
         console.error('Failed to play sound:', error);
-        setCurrentSound(null);
-        setIsPlaying(false);
+        // Only clear state if nothing was playing before
+        if (!currentSound || currentSound.id !== sound.id) {
+          setCurrentSound(null);
+          setIsPlaying(false);
+        }
       } finally {
         setIsLoading(false);
       }
     },
-    [volume, fadeOutMinutes]
+    [volume, fadeOutMinutes, currentSound]
   );
 
   const pause = useCallback(() => {

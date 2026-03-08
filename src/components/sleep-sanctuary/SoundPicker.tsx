@@ -1,7 +1,6 @@
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { useTheme } from '@/src/context/ThemeContext';
 import { SoundDefinition, AVAILABLE_SOUNDS } from '@/src/types/audio';
-import { Caption } from '@/src/components/ui/Typography';
 import { SoundIcon } from '@/src/components/ui/SoundIcon';
 
 interface SoundPickerProps {
@@ -17,45 +16,18 @@ export function SoundPicker({
 }: SoundPickerProps) {
   const { colors } = useTheme();
 
-  // Group sounds by category
-  const noiseSounds = AVAILABLE_SOUNDS.filter((s) => s.category === 'noise');
-  const natureSounds = AVAILABLE_SOUNDS.filter((s) => s.category === 'nature');
-
   return (
-    <View>
-      {/* Noise Sounds */}
-      <Caption color="muted" style={{ marginBottom: 12 }}>
-        Noise
-      </Caption>
-      <View style={styles.grid}>
-        {noiseSounds.map((sound) => (
-          <SoundCard
-            key={sound.id}
-            sound={sound}
-            isSelected={selectedSound?.id === sound.id}
-            onPress={() => onSelectSound(sound)}
-            disabled={disabled}
-            colors={colors}
-          />
-        ))}
-      </View>
-
-      {/* Nature Sounds */}
-      <Caption color="muted" style={{ marginTop: 24, marginBottom: 12 }}>
-        Nature
-      </Caption>
-      <View style={styles.grid}>
-        {natureSounds.map((sound) => (
-          <SoundCard
-            key={sound.id}
-            sound={sound}
-            isSelected={selectedSound?.id === sound.id}
-            onPress={() => onSelectSound(sound)}
-            disabled={disabled}
-            colors={colors}
-          />
-        ))}
-      </View>
+    <View style={styles.grid}>
+      {AVAILABLE_SOUNDS.map((sound) => (
+        <SoundCard
+          key={sound.id}
+          sound={sound}
+          isSelected={selectedSound?.id === sound.id}
+          onPress={() => onSelectSound(sound)}
+          disabled={disabled}
+          colors={colors}
+        />
+      ))}
     </View>
   );
 }

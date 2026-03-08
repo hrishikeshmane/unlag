@@ -1,32 +1,27 @@
 import { Audio, AVPlaybackStatus } from 'expo-av';
-import { Platform } from 'react-native';
 import { SoundDefinition } from '@/src/types/audio';
 
-// Remote audio URLs as fallback (royalty-free ambient sounds)
-// These are placeholder URLs - in production, host your own audio files
-const REMOTE_SOUND_URLS: Record<string, string> = {
-  // Using free ambient sound URLs from archive.org (public domain)
-  'white-noise': 'https://ia800905.us.archive.org/19/items/whitenoise-1hour/whitenoise.mp3',
-  'pink-noise': 'https://ia800905.us.archive.org/19/items/whitenoise-1hour/whitenoise.mp3',
-  'brown-noise': 'https://ia800905.us.archive.org/19/items/whitenoise-1hour/whitenoise.mp3',
-  'rain': 'https://ia800905.us.archive.org/19/items/whitenoise-1hour/whitenoise.mp3',
-  'ocean': 'https://ia800905.us.archive.org/19/items/whitenoise-1hour/whitenoise.mp3',
+const CROSSFADE_MS = 3000; // 3-second crossfade overlap
+const CROSSFADE_STEPS = 20;
+
+// Local sound files bundled with the app
+const LOCAL_SOUND_FILES: Record<string, any> = {
+  'white-noise': require('@/assets/audio/white-noise.mp3'),
+  'rain': require('@/assets/audio/rain.mp3'),
+  'ocean': require('@/assets/audio/ocean.mp3'),
+  'ceiling-fan': require('@/assets/audio/ceiling-fan.mp3'),
+  'fireplace': require('@/assets/audio/fireplace.mp3'),
 };
 
-// Local sound files (will be used if available, otherwise falls back to remote)
-// To use local files, place MP3s in assets/audio/ and uncomment below:
-// const LOCAL_SOUND_FILES: Record<string, any> = {
-//   'white-noise': require('@/assets/audio/white-noise.mp3'),
-//   'pink-noise': require('@/assets/audio/pink-noise.mp3'),
-//   'brown-noise': require('@/assets/audio/brown-noise.mp3'),
-//   'rain': require('@/assets/audio/rain.mp3'),
-//   'ocean': require('@/assets/audio/ocean.mp3'),
-// };
-const LOCAL_SOUND_FILES: Record<string, any> = {};
-
 class AudioService {
-  private sound: Audio.Sound | null = null;
-  private isInitialized: boolean = false;
+  private sounds: [Audio.Sound | null, Audio.Sound | null] = [null, null];
+  private activeSoundIndex: 0 | 1 = 0;
+  private crossfading = false;
+  private soundSource: any = null;
+  private currentSoundId: string | null = null;
+  private targetVolume = 0.75;
+  private isInitialized = false;
+  private shouldBePlaying = false;
   private fadeInterval: ReturnType<typeof setInterval> | null = null;
 
   async initialize(): Promise<void> {
@@ -46,41 +41,136 @@ class AudioService {
     }
   }
 
+  /** Returns true if this sound is already loaded and ready */
+  isLoaded(soundId: string): boolean {
+    return this.currentSoundId === soundId && this.sounds[this.activeSoundIndex] !== null;
+  }
+
   async loadSound(soundDef: SoundDefinition): Promise<void> {
     await this.initialize();
 
-    // Unload any existing sound first
+    // Skip reload if same sound is already loaded
+    if (this.currentSoundId === soundDef.id && this.sounds[this.activeSoundIndex]) {
+      return;
+    }
+
     await this.unloadSound();
 
-    // Try local file first, fall back to remote URL
     const localSource = LOCAL_SOUND_FILES[soundDef.id];
-    const remoteUrl = REMOTE_SOUND_URLS[soundDef.id];
-
-    if (!localSource && !remoteUrl) {
+    if (!localSource) {
       throw new Error(`Sound source not found for: ${soundDef.id}`);
     }
 
+    this.soundSource = localSource;
+    this.currentSoundId = soundDef.id;
+
     try {
-      const source = localSource || { uri: remoteUrl };
-      const { sound } = await Audio.Sound.createAsync(source, {
-        isLooping: true,
+      const { sound } = await Audio.Sound.createAsync(localSource, {
+        isLooping: false,
         shouldPlay: false,
-        volume: 0.75,
+        volume: this.targetVolume,
       });
-      this.sound = sound;
+
+      this.sounds[0] = sound;
+      this.activeSoundIndex = 0;
+
+      // Monitor playback position for crossfade trigger
+      sound.setOnPlaybackStatusUpdate((status) =>
+        this.onPlaybackStatus(0, status)
+      );
     } catch (error) {
       console.error('Failed to load sound:', error);
-      throw new Error(`Unable to load ${soundDef.name}. Please check your internet connection.`);
+      this.currentSoundId = null;
+      this.soundSource = null;
+      throw new Error(`Unable to load ${soundDef.name}.`);
+    }
+  }
+
+  private onPlaybackStatus(index: number, status: AVPlaybackStatus): void {
+    if (!status.isLoaded) return;
+    if (index !== this.activeSoundIndex) return;
+    if (!status.isPlaying || this.crossfading) return;
+
+    const durationMs = status.durationMillis || 0;
+    const positionMs = status.positionMillis || 0;
+    const remainingMs = durationMs - positionMs;
+
+    // Trigger crossfade when nearing end of track
+    if (durationMs > 0 && remainingMs > 0 && remainingMs <= CROSSFADE_MS) {
+      this.startCrossfade();
+    }
+  }
+
+  private async startCrossfade(): Promise<void> {
+    if (this.crossfading || !this.soundSource || !this.shouldBePlaying) return;
+    this.crossfading = true;
+
+    const fromIndex = this.activeSoundIndex;
+    const toIndex: 0 | 1 = fromIndex === 0 ? 1 : 0;
+
+    try {
+      // Unload the target slot if it has a previous instance
+      if (this.sounds[toIndex]) {
+        try { await this.sounds[toIndex]!.unloadAsync(); } catch {}
+        this.sounds[toIndex] = null;
+      }
+
+      // Create new instance, start playing at volume 0
+      const { sound: nextSound } = await Audio.Sound.createAsync(
+        this.soundSource,
+        { isLooping: false, shouldPlay: true, volume: 0 }
+      );
+
+      this.sounds[toIndex] = nextSound;
+      nextSound.setOnPlaybackStatusUpdate((status) =>
+        this.onPlaybackStatus(toIndex, status)
+      );
+
+      const fromSound = this.sounds[fromIndex];
+      const stepMs = CROSSFADE_MS / CROSSFADE_STEPS;
+      let step = 0;
+
+      // Animate volume crossfade
+      await new Promise<void>((resolve) => {
+        const interval = setInterval(async () => {
+          step++;
+          const progress = step / CROSSFADE_STEPS;
+
+          try {
+            if (fromSound) {
+              await fromSound.setVolumeAsync(this.targetVolume * (1 - progress));
+            }
+            await nextSound.setVolumeAsync(this.targetVolume * progress);
+          } catch {}
+
+          if (step >= CROSSFADE_STEPS) {
+            clearInterval(interval);
+
+            // Clean up the old sound
+            if (fromSound) {
+              try { await fromSound.stopAsync(); } catch {}
+            }
+
+            this.activeSoundIndex = toIndex;
+            this.crossfading = false;
+            resolve();
+          }
+        }, stepMs);
+      });
+    } catch (error) {
+      console.error('Crossfade failed:', error);
+      this.crossfading = false;
     }
   }
 
   async play(): Promise<void> {
-    if (!this.sound) {
-      throw new Error('No sound loaded');
-    }
+    const sound = this.sounds[this.activeSoundIndex];
+    if (!sound) throw new Error('No sound loaded');
+
+    this.shouldBePlaying = true;
 
     try {
-      await this.sound.playAsync();
+      await sound.playAsync();
     } catch (error) {
       console.error('Failed to play sound:', error);
       throw error;
@@ -88,21 +178,24 @@ class AudioService {
   }
 
   async pause(): Promise<void> {
-    if (!this.sound) return;
+    this.shouldBePlaying = false;
 
-    try {
-      await this.sound.pauseAsync();
-    } catch (error) {
-      console.error('Failed to pause sound:', error);
-      throw error;
+    // Pause both slots (in case crossfade is in progress)
+    for (const s of this.sounds) {
+      if (s) {
+        try { await s.pauseAsync(); } catch {}
+      }
     }
   }
 
   async resume(): Promise<void> {
-    if (!this.sound) return;
+    this.shouldBePlaying = true;
+
+    const sound = this.sounds[this.activeSoundIndex];
+    if (!sound) return;
 
     try {
-      await this.sound.playAsync();
+      await sound.playAsync();
     } catch (error) {
       console.error('Failed to resume sound:', error);
       throw error;
@@ -110,75 +203,72 @@ class AudioService {
   }
 
   async stop(): Promise<void> {
+    this.shouldBePlaying = false;
+    this.crossfading = false;
     this.clearFadeInterval();
 
-    if (!this.sound) return;
-
-    try {
-      await this.sound.stopAsync();
-      await this.sound.setPositionAsync(0);
-    } catch (error) {
-      console.error('Failed to stop sound:', error);
-      throw error;
+    for (const s of this.sounds) {
+      if (s) {
+        try {
+          await s.stopAsync();
+          await s.setPositionAsync(0);
+        } catch {}
+      }
     }
   }
 
   async unloadSound(): Promise<void> {
+    this.shouldBePlaying = false;
+    this.crossfading = false;
     this.clearFadeInterval();
 
-    if (!this.sound) return;
-
-    try {
-      await this.sound.unloadAsync();
-      this.sound = null;
-    } catch (error) {
-      console.error('Failed to unload sound:', error);
-      throw error;
+    for (let i = 0; i < 2; i++) {
+      if (this.sounds[i]) {
+        try { await this.sounds[i]!.unloadAsync(); } catch {}
+        this.sounds[i] = null;
+      }
     }
+
+    this.soundSource = null;
+    this.currentSoundId = null;
   }
 
   async setVolume(volume: number): Promise<void> {
-    if (!this.sound) return;
+    this.targetVolume = Math.max(0, Math.min(1, volume));
 
-    // Clamp volume between 0 and 1
-    const clampedVolume = Math.max(0, Math.min(1, volume));
-
-    try {
-      await this.sound.setVolumeAsync(clampedVolume);
-    } catch (error) {
-      console.error('Failed to set volume:', error);
-      throw error;
+    // Only set volume directly if not mid-crossfade (crossfade uses targetVolume)
+    if (!this.crossfading) {
+      const sound = this.sounds[this.activeSoundIndex];
+      if (sound) {
+        try { await sound.setVolumeAsync(this.targetVolume); } catch {}
+      }
     }
   }
 
   async getStatus(): Promise<AVPlaybackStatus | null> {
-    if (!this.sound) return null;
+    const sound = this.sounds[this.activeSoundIndex];
+    if (!sound) return null;
 
     try {
-      return await this.sound.getStatusAsync();
+      return await sound.getStatusAsync();
     } catch (error) {
       console.error('Failed to get status:', error);
       return null;
     }
   }
 
-  // Fade out over the specified duration (in milliseconds)
+  // Fade out over the specified duration then call onComplete
   async fadeOut(durationMs: number, onComplete: () => void): Promise<void> {
-    if (!this.sound) {
+    const sound = this.sounds[this.activeSoundIndex];
+    if (!sound) {
       onComplete();
       return;
     }
 
     this.clearFadeInterval();
 
-    const status = await this.getStatus();
-    if (!status || !('volume' in status)) {
-      onComplete();
-      return;
-    }
-
-    const startVolume = status.volume ?? 0.75;
-    const steps = 20; // Number of fade steps
+    const startVolume = this.targetVolume;
+    const steps = 20;
     const stepDuration = durationMs / steps;
     const volumeStep = startVolume / steps;
     let currentStep = 0;
@@ -188,10 +278,11 @@ class AudioService {
       const newVolume = Math.max(0, startVolume - volumeStep * currentStep);
 
       try {
-        await this.setVolume(newVolume);
-      } catch {
-        // Ignore errors during fade
-      }
+        // Fade both slots
+        for (const s of this.sounds) {
+          if (s) await s.setVolumeAsync(newVolume);
+        }
+      } catch {}
 
       if (currentStep >= steps) {
         this.clearFadeInterval();
@@ -208,9 +299,7 @@ class AudioService {
     }
   }
 
-  // Clean up resources
   async cleanup(): Promise<void> {
-    this.clearFadeInterval();
     await this.unloadSound();
   }
 }

@@ -1,6 +1,6 @@
 // Audio types for Sleep Sanctuary
 
-export type SoundCategory = 'noise' | 'nature';
+export type SoundCategory = 'noise' | 'nature' | 'ambient';
 
 export interface SoundDefinition {
   id: string;
@@ -41,20 +41,6 @@ export const AVAILABLE_SOUNDS: SoundDefinition[] = [
     isPremium: false,
   },
   {
-    id: 'pink-noise',
-    name: 'Pink Noise',
-    category: 'noise',
-    icon: 'flower-2',
-    isPremium: false,
-  },
-  {
-    id: 'brown-noise',
-    name: 'Brown Noise',
-    category: 'noise',
-    icon: 'circle',
-    isPremium: false,
-  },
-  {
     id: 'rain',
     name: 'Rain',
     category: 'nature',
@@ -66,6 +52,20 @@ export const AVAILABLE_SOUNDS: SoundDefinition[] = [
     name: 'Ocean Waves',
     category: 'nature',
     icon: 'waves',
+    isPremium: false,
+  },
+  {
+    id: 'ceiling-fan',
+    name: 'Ceiling Fan',
+    category: 'ambient',
+    icon: 'fan',
+    isPremium: false,
+  },
+  {
+    id: 'fireplace',
+    name: 'Fireplace',
+    category: 'ambient',
+    icon: 'flame',
     isPremium: false,
   },
 ];

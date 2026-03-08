@@ -1,12 +1,12 @@
 import React from 'react';
-import { Activity, Flower2, Circle, CloudRain, Waves, Music } from 'lucide-react-native';
+import { Activity, CloudRain, Waves, Fan, Flame, Music } from 'lucide-react-native';
 
 const SOUND_ICON_MAP: Record<string, React.ComponentType<any>> = {
   'activity': Activity,
-  'flower-2': Flower2,
-  'circle': Circle,
   'cloud-rain': CloudRain,
   'waves': Waves,
+  'fan': Fan,
+  'flame': Flame,
 };
 
 interface SoundIconProps {
