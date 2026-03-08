@@ -119,6 +119,16 @@ export default function NewTrip() {
         };
       }
 
+      // Round-trip: keep return leg fully synced with first leg
+      if (tripType === 'round-trip' && index === 0 && newLegs.length > 1) {
+        if (updates.departureAirport) {
+          newLegs[1] = { ...newLegs[1], arrivalAirport: updates.departureAirport };
+        }
+        if (updates.arrivalAirport) {
+          newLegs[1] = { ...newLegs[1], departureAirport: updates.arrivalAirport };
+        }
+      }
+
       return newLegs;
     });
     setErrors((prev) => ({ ...prev, [`leg${index}`]: '' }));
@@ -577,7 +587,7 @@ function LegCard({
           onSelect={(airport) => onUpdate({ departureAirport: airport })}
           placeholder="Departure airport"
           error={errors[`leg${index}_departure`]}
-          disabled={index > 0 && tripType === 'multi-city'}
+          disabled={(index > 0 && tripType === 'multi-city') || (index === 1 && tripType === 'round-trip')}
         />
       </View>
 
@@ -588,6 +598,7 @@ function LegCard({
           onSelect={(airport) => onUpdate({ arrivalAirport: airport })}
           placeholder="Arrival airport"
           error={errors[`leg${index}_arrival`]}
+          disabled={index === 1 && tripType === 'round-trip'}
         />
       </View>
 

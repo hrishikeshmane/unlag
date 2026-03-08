@@ -1,18 +1,23 @@
+import { useCallback } from 'react';
 import { View, Text, Pressable, ScrollView, SafeAreaView } from 'react-native';
 import { router } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { format, parseISO, differenceInDays } from 'date-fns';
+import { Settings as SettingsIcon, Archive } from 'lucide-react-native';
 import { useTheme } from '@/src/context/ThemeContext';
+import { useAudio } from '@/src/context/AudioContext';
 import { useTrips } from '@/src/hooks/useTrips';
 import { useSchedule } from '@/src/hooks/useSchedule';
 import { useInAppReminders } from '@/src/hooks/useInAppReminders';
 import { Button } from '@/src/components/ui/Button';
 import {
-  H1,
   H2,
   Body,
   Caption,
 } from '@/src/components/ui/Typography';
 import { DashboardSkeleton } from '@/src/components/ui/Skeleton';
+import { FloatingPlayButton } from '@/src/components/sleep-sanctuary/FloatingPlayButton';
+import { MiniPlayer } from '@/src/components/sleep-sanctuary/MiniPlayer';
 import {
   getTripOrigin,
   getTripFinalDestination,
@@ -21,10 +26,18 @@ import {
 
 export default function Dashboard() {
   const { colors } = useTheme();
-  const { trips, loading, getActiveTrip, getPastTrips, getTripSummary } = useTrips();
+  const { currentSound } = useAudio();
+  const { trips, loading, getActiveTrip, getPastTrips, getTripSummary, refresh } = useTrips();
   const activeTrip = getActiveTrip();
   const pastTrips = getPastTrips();
   const { schedule, getProgress, getUpcomingActivities } = useSchedule(activeTrip?.id);
+
+  // Refresh trips when screen comes into focus (e.g. after creating a trip)
+  useFocusEffect(
+    useCallback(() => {
+      refresh();
+    }, [refresh])
+  );
 
   // Enable in-app reminders (they only work when notifications are disabled)
   useInAppReminders(true);
@@ -44,19 +57,32 @@ export default function Dashboard() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+      {/* Sticky Header */}
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          paddingHorizontal: 24,
+          paddingVertical: 12,
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+        }}
+      >
+        <H2 style={{ fontWeight: '700' }}>Unlag</H2>
+        <Pressable
+          onPress={() => router.push('/settings')}
+          style={{ padding: 8 }}
+        >
+          <SettingsIcon size={22} color={colors.mutedForeground} />
+        </Pressable>
+      </View>
+
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
-        <View style={{ paddingHorizontal: 24, paddingTop: 20 }}>
-          <Caption color="muted" style={{ marginBottom: 4 }}>
-            Jet Lag Solution
-          </Caption>
-          <H1>Unlag</H1>
-        </View>
-
         {/* Main Content */}
         {loading ? (
           <DashboardSkeleton />
@@ -190,9 +216,9 @@ export default function Dashboard() {
                       <Caption color="muted" style={{ marginBottom: 4 }}>
                         {activeTripSummary && activeTripSummary.legCount > 1 ? 'First Flight' : 'Flight Date'}
                       </Caption>
-                      <Body>
+                      <Text style={{ fontSize: 20, fontWeight: '600', color: colors.foreground }}>
                         {format(parseISO(firstFlightDate!), 'MMM d, yyyy')}
-                      </Body>
+                      </Text>
                     </View>
                     <View style={{ alignItems: 'flex-end' }}>
                       <Caption color="muted" style={{ marginBottom: 4 }}>
@@ -202,7 +228,7 @@ export default function Dashboard() {
                       </Caption>
                       <Text
                         style={{
-                          fontSize: 28,
+                          fontSize: 24,
                           fontWeight: '700',
                           color: colors.foreground,
                           letterSpacing: -1,
@@ -328,54 +354,30 @@ export default function Dashboard() {
             </View>
           )}
 
-          {/* Past Trips */}
+          {/* Archive Link */}
           {pastTrips.length > 0 && (
-            <View style={{ marginTop: 40 }}>
-              <Caption color="muted" style={{ marginBottom: 16 }}>
-                Past Trips
-              </Caption>
-              {pastTrips.slice(0, 3).map((trip) => {
-                const tripOrigin = getTripOrigin(trip);
-                const tripDestination = getTripFinalDestination(trip);
-                const startDate = getTripStartDate(trip);
-                const legCount = trip.legs?.length || 1;
-
-                return (
-                  <Pressable
-                    key={trip.id}
-                    onPress={() => router.push(`/schedule/${trip.id}`)}
-                    style={{
-                      paddingVertical: 16,
-                      borderBottomWidth: 1,
-                      borderBottomColor: colors.border,
-                    }}
-                  >
-                    <View
-                      style={{ flexDirection: 'row', justifyContent: 'space-between' }}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <Body>
-                          {tripOrigin.code} → {tripDestination.code}
-                        </Body>
-                        {legCount > 1 && (
-                          <Text
-                            style={{
-                              fontSize: 11,
-                              color: colors.mutedForeground,
-                              marginLeft: 8,
-                            }}
-                          >
-                            ({legCount} flights)
-                          </Text>
-                        )}
-                      </View>
-                      <Caption color="muted">
-                        {format(parseISO(startDate), 'MMM d')}
-                      </Caption>
-                    </View>
-                  </Pressable>
-                );
-              })}
+            <View style={{ marginTop: 40, alignItems: 'center' }}>
+              <Pressable
+                onPress={() => router.push('/archive')}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  paddingVertical: 12,
+                  paddingHorizontal: 16,
+                  gap: 8,
+                }}
+              >
+                <Archive size={16} color={colors.mutedForeground} />
+                <Text
+                  style={{
+                    fontSize: 14,
+                    color: colors.mutedForeground,
+                    fontWeight: '500',
+                  }}
+                >
+                  View Archive ({pastTrips.length})
+                </Text>
+              </Pressable>
             </View>
           )}
           </View>
@@ -393,23 +395,23 @@ export default function Dashboard() {
         )}
       </ScrollView>
 
-      {/* Settings Link */}
-      <View
-        style={{
-          position: 'absolute',
-          top: 52,
-          right: 24,
-        }}
-      >
-        <Pressable
-          onPress={() => router.push('/settings')}
-          style={{ padding: 8 }}
-        >
-          <Text style={{ color: colors.mutedForeground, fontSize: 14 }}>
-            Settings
-          </Text>
-        </Pressable>
-      </View>
+      {/* Mini Player - shows when audio is playing */}
+      {currentSound && (
+        <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
+          <MiniPlayer />
+        </View>
+      )}
+
+      {/* Floating Play Button - shows when no audio playing */}
+      {!currentSound && (
+        <FloatingPlayButton
+          style={{
+            position: 'absolute',
+            bottom: 24,
+            right: 24,
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 }

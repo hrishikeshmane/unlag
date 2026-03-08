@@ -10,8 +10,11 @@ import {
   FlatList,
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { format, parseISO, isToday, isPast, isFuture } from 'date-fns';
+import { format, parseISO, isToday, isPast, isFuture, addDays, addHours, isSameDay } from 'date-fns';
+import { Sun, MoonStar, BedDouble, AlarmClock, Coffee, Pill, Plane, PlaneTakeoff, PlaneLanding, Check, Trash2 } from 'lucide-react-native';
+import type { LucideProps } from 'lucide-react-native';
 import { useTheme } from '@/src/context/ThemeContext';
+import { useAudio } from '@/src/context/AudioContext';
 import { useSchedule } from '@/src/hooks/useSchedule';
 import { useTrips } from '@/src/hooks/useTrips';
 import {
@@ -25,6 +28,8 @@ import { Button } from '@/src/components/ui/Button';
 import { H2, H3, Body, Caption } from '@/src/components/ui/Typography';
 import { ScheduleSkeleton } from '@/src/components/ui/Skeleton';
 import { ErrorState } from '@/src/components/ui/ErrorState';
+import { FloatingPlayButton } from '@/src/components/sleep-sanctuary/FloatingPlayButton';
+import { MiniPlayer } from '@/src/components/sleep-sanctuary/MiniPlayer';
 
 const ACTIVITY_COLORS: Record<ActivityType, string> = {
   light_seek: '#FFB800',
@@ -36,19 +41,23 @@ const ACTIVITY_COLORS: Record<ActivityType, string> = {
   flight: '#3B82F6',
 };
 
-const ACTIVITY_ICONS: Record<ActivityType, string> = {
-  light_seek: '☀️',
-  light_avoid: '🌙',
-  sleep_start: '😴',
-  sleep_end: '⏰',
-  caffeine_cutoff: '☕',
-  melatonin: '💊',
-  flight: '✈️',
+const ACTIVITY_ICONS: Record<ActivityType, React.ComponentType<LucideProps>> = {
+  light_seek: Sun,
+  light_avoid: MoonStar,
+  sleep_start: BedDouble,
+  sleep_end: AlarmClock,
+  caffeine_cutoff: Coffee,
+  melatonin: Pill,
+  flight: Plane,
 };
+
+// Toggle to show all dates (including empty gap days) or only days with activities/flights
+const SHOW_ALL_DATES = false;
 
 export default function ScheduleView() {
   const { tripId } = useLocalSearchParams<{ tripId: string }>();
   const { colors } = useTheme();
+  const { currentSound } = useAudio();
   const { trips, deleteTrip, getTripSummary } = useTrips();
   const {
     schedule,
@@ -65,27 +74,131 @@ export default function ScheduleView() {
   const progress = getProgress();
   const tripSummary = trip ? getTripSummary(trip) : null;
 
+  const getTimezoneInfo = useCallback((activity: ScheduledActivity) => {
+    if (!schedule || !trip) return { shift: 0, originCode: '', destCode: '' };
+    const legInfo = schedule.legs.find(l => l.legId === activity.legId);
+    const leg = trip.legs?.find(l => l.id === activity.legId);
+    const origin = getTripOrigin(trip);
+    return {
+      shift: legInfo?.timezoneShift ?? 0,
+      originCode: origin?.code ?? '',
+      destCode: leg?.arrivalAirport?.code ?? getTripFinalDestination(trip)?.code ?? '',
+    };
+  }, [schedule, trip]);
+
   // Filter days to only show relevant dates (up to a few days after final landing)
+  // Also fill in any missing dates in the range so the day selector is continuous
   const relevantDays = useMemo(() => {
     if (!schedule) return [];
 
     const days = schedule.days;
-    // Find the index of the last day with a flight arrival
-    let lastLandingIndex = -1;
-    for (let i = days.length - 1; i >= 0; i--) {
-      if (days[i].flightInfo?.arrivalTime) {
-        lastLandingIndex = i;
+    if (days.length === 0) return days;
+
+    // Fill gaps: ensure every date from first to last is represented
+    const firstDate = parseISO(days[0].date);
+    const lastDate = parseISO(days[days.length - 1].date);
+    const daysByDate = new Map(days.map(d => [d.date, d]));
+    const firstFlightDate = trip?.legs?.[0]
+      ? parseISO(trip.legs[0].departureDate)
+      : firstDate;
+
+    const filledDays: DaySchedule[] = [];
+    let current = firstDate;
+    while (current <= lastDate) {
+      const dateStr = format(current, 'yyyy-MM-dd');
+      const existing = daysByDate.get(dateStr);
+      if (existing) {
+        // Patch arrival info if missing (covers old schedules stored without it)
+        if (trip?.legs) {
+          const arrivalLeg = trip.legs.find(l =>
+            isSameDay(current, parseISO(l.arrivalDate))
+          );
+          if (arrivalLeg) {
+            existing.hasFlight = true;
+            if (!existing.flightInfo) {
+              existing.flightInfo = {
+                legId: arrivalLeg.id,
+                departureTime: isSameDay(current, parseISO(arrivalLeg.departureDate))
+                  ? arrivalLeg.departureTime
+                  : undefined,
+                arrivalTime: arrivalLeg.arrivalTime,
+                route: `${arrivalLeg.departureAirport.code} → ${arrivalLeg.arrivalAirport.code}`,
+              };
+            } else if (!existing.flightInfo.arrivalTime) {
+              existing.flightInfo.arrivalTime = arrivalLeg.arrivalTime;
+            }
+            if (!existing.dayLabel.includes('Arrives') && !existing.dayLabel.includes('→')) {
+              existing.dayLabel += ` - Arrives ${arrivalLeg.arrivalAirport.code}`;
+            }
+          }
+        }
+        filledDays.push(existing);
+      } else {
+        // Create a placeholder day for the gap
+        const dayNumber = Math.round(
+          (current.getTime() - firstFlightDate.getTime()) / (1000 * 60 * 60 * 24)
+        );
+        let dayLabel = dayNumber < 0
+          ? (Math.abs(dayNumber) === 1 ? '1 day before' : `${Math.abs(dayNumber)} days before`)
+          : dayNumber === 0
+            ? 'Departure Day'
+            : `Day ${dayNumber}`;
+
+        // Check if a flight arrives on this gap day
+        let hasFlight = false;
+        let flightInfo: DaySchedule['flightInfo'] = undefined;
+        if (trip?.legs) {
+          const arrivalLeg = trip.legs.find(l =>
+            isSameDay(current, parseISO(l.arrivalDate))
+          );
+          if (arrivalLeg) {
+            hasFlight = true;
+            flightInfo = {
+              legId: arrivalLeg.id,
+              departureTime: isSameDay(current, parseISO(arrivalLeg.departureDate))
+                ? arrivalLeg.departureTime
+                : undefined,
+              arrivalTime: arrivalLeg.arrivalTime,
+              route: `${arrivalLeg.departureAirport.code} → ${arrivalLeg.arrivalAirport.code}`,
+            };
+            dayLabel += ` - Arrives ${arrivalLeg.arrivalAirport.code}`;
+          }
+        }
+
+        filledDays.push({
+          date: dateStr,
+          dayNumber,
+          dayLabel,
+          activities: [],
+          hasFlight,
+          flightInfo,
+        });
+      }
+      current = addDays(current, 1);
+    }
+
+    // Find the index of the last day with any flight (departure or arrival)
+    let lastFlightIndex = -1;
+    for (let i = filledDays.length - 1; i >= 0; i--) {
+      if (filledDays[i].hasFlight || filledDays[i].flightInfo) {
+        lastFlightIndex = i;
         break;
       }
     }
 
-    // If no landing found, show all days
-    if (lastLandingIndex === -1) return days;
+    // If no flight found, show all days
+    if (lastFlightIndex === -1) return filledDays;
 
-    // Show days up to 3 days after landing (for adjustment), but not more
-    const maxIndex = Math.min(lastLandingIndex + 3, days.length - 1);
-    return days.slice(0, maxIndex + 1);
-  }, [schedule]);
+    // Show days up to 3 days after last flight (for adjustment), but not more
+    const maxIndex = Math.min(lastFlightIndex + 3, filledDays.length - 1);
+    const trimmed = filledDays.slice(0, maxIndex + 1);
+
+    // Filter to only days with activities or flights (unless SHOW_ALL_DATES is on)
+    if (!SHOW_ALL_DATES) {
+      return trimmed.filter(d => d.activities.length > 0 || d.hasFlight);
+    }
+    return trimmed;
+  }, [schedule, trip]);
 
   const selectedDay = relevantDays[selectedDayIndex] || null;
   const activitiesWithStatus = getActivitiesWithStatus(selectedDay);
@@ -241,7 +354,7 @@ export default function ScheduleView() {
             </Text>
           </Pressable>
           <Pressable onPress={handleDeleteTrip} style={{ paddingVertical: 4 }}>
-            <Text style={{ color: '#EF4444', fontSize: 14 }}>Delete</Text>
+            <Trash2 size={20} color="#EF4444" />
           </Pressable>
         </View>
 
@@ -361,8 +474,8 @@ export default function ScheduleView() {
             const isArrival = !!day.flightInfo?.arrivalTime;
             const isSameDayFlight = isDeparture && isArrival;
 
-            // Determine flight emoji: ✈️ for same-day, 🛫 for departure only, 🛬 for arrival only
-            const flightEmoji = isSameDayFlight ? '✈️' : isDeparture ? '🛫' : isArrival ? '🛬' : null;
+            // Determine flight icon: Plane for same-day, PlaneTakeoff for departure only, PlaneLanding for arrival only
+            const FlightIcon = isSameDayFlight ? Plane : isDeparture ? PlaneTakeoff : isArrival ? PlaneLanding : null;
 
             return (
               <Pressable
@@ -405,10 +518,10 @@ export default function ScheduleView() {
                   {format(dayDate, 'd')}
                 </Text>
                 {/* Flight indicator below date */}
-                {flightEmoji && (
-                  <Text style={{ fontSize: 12, marginTop: 2 }}>{flightEmoji}</Text>
+                {FlightIcon && (
+                  <FlightIcon size={12} color={isSelected ? colors.accent : colors.mutedForeground} style={{ marginTop: 2 }} />
                 )}
-                {isTodayDate && !flightEmoji && (
+                {isTodayDate && !FlightIcon && (
                   <View
                     style={{
                       width: 6,
@@ -427,9 +540,9 @@ export default function ScheduleView() {
 
       {/* Day Label & Flight Info */}
       {selectedDay && (
-        <View style={{ paddingHorizontal: 24, paddingTop: 20, paddingBottom: 8 }}>
-          <H3>{selectedDay.dayLabel}</H3>
-          <Caption color="muted" style={{ marginTop: 4 }}>
+        <View style={{ paddingHorizontal: 24, paddingTop: 14, paddingBottom: 4 }}>
+          <Body style={{ fontWeight: '600' }}>{selectedDay.dayLabel}</Body>
+          <Caption color="muted" style={{ marginTop: 2 }}>
             {format(parseISO(selectedDay.date), 'EEEE, MMMM d, yyyy')}
           </Caption>
 
@@ -445,7 +558,7 @@ export default function ScheduleView() {
               }}
             >
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ fontSize: 16 }}>✈️</Text>
+                <Plane size={16} color={colors.accent} />
                 <View style={{ flex: 1 }}>
                   <Text
                     style={{
@@ -481,7 +594,7 @@ export default function ScheduleView() {
       {/* Activities Timeline */}
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 40 }}
+        contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: currentSound ? 100 : 40 }}
         showsVerticalScrollIndicator={false}
       >
         {activitiesWithStatus.length === 0 ? (
@@ -489,17 +602,41 @@ export default function ScheduleView() {
             <Body color="muted">No activities for this day</Body>
           </View>
         ) : (
-          activitiesWithStatus.map((activity, index) => (
-            <ActivityItem
-              key={activity.id}
-              activity={activity}
-              isCompleted={activity.isCompleted}
-              isLast={index === activitiesWithStatus.length - 1}
-              colors={colors}
-            />
-          ))
+          activitiesWithStatus.map((activity, index) => {
+            const tzInfo = getTimezoneInfo(activity);
+            return (
+              <ActivityItem
+                key={activity.id}
+                activity={activity}
+                isCompleted={activity.isCompleted}
+                isLast={index === activitiesWithStatus.length - 1}
+                colors={colors}
+                timezoneShift={tzInfo.shift}
+                originCode={tzInfo.originCode}
+                destinationCode={tzInfo.destCode}
+              />
+            );
+          })
         )}
       </ScrollView>
+
+      {/* Mini Player - shows when audio is playing */}
+      {currentSound && (
+        <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
+          <MiniPlayer />
+        </View>
+      )}
+
+      {/* Floating Play Button - shows when no audio playing */}
+      {!currentSound && (
+        <FloatingPlayButton
+          style={{
+            position: 'absolute',
+            bottom: 24,
+            right: 24,
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -509,6 +646,9 @@ interface ActivityItemProps {
   isCompleted: boolean;
   isLast: boolean;
   colors: any;
+  timezoneShift: number;
+  originCode: string;
+  destinationCode: string;
 }
 
 // Memoized ActivityItem to prevent unnecessary re-renders
@@ -517,14 +657,17 @@ const ActivityItem = memo(function ActivityItem({
   isCompleted,
   isLast,
   colors,
+  timezoneShift,
+  originCode,
+  destinationCode,
 }: ActivityItemProps) {
   const activityColor = ACTIVITY_COLORS[activity.type];
-  const activityIcon = ACTIVITY_ICONS[activity.type];
+  const ActivityIcon = ACTIVITY_ICONS[activity.type];
   const activityTime = parseISO(activity.scheduledTime);
   const isOptional = activity.isOptional;
 
   return (
-    <View style={{ flexDirection: 'row', marginTop: 16 }}>
+    <View style={{ flexDirection: 'row', marginTop: 8 }}>
       {/* Timeline */}
       <View style={{ width: 24, alignItems: 'center' }}>
         <View
@@ -550,16 +693,30 @@ const ActivityItem = memo(function ActivityItem({
       </View>
 
       {/* Content */}
-      <View style={{ flex: 1, marginLeft: 16, paddingBottom: isLast ? 0 : 16 }}>
+      <View style={{ flex: 1, marginLeft: 16, paddingBottom: isLast ? 0 : 10 }}>
         {/* Time */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-          <Text
-            style={{
-              fontSize: 14,
-              fontWeight: '600',
-              color: activityColor,
-            }}
-          >
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+          {timezoneShift !== 0 && (
+            <>
+              <Text style={{ fontSize: 11, color: colors.mutedForeground, fontWeight: '600' }}>
+                {originCode}
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.mutedForeground, marginLeft: 4 }}>
+                {format(addHours(activityTime, -timezoneShift), 'h:mm a')}
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.mutedForeground, marginHorizontal: 6 }}>
+                /
+              </Text>
+              <Text style={{ fontSize: 11, color: colors.mutedForeground, fontWeight: '600', marginRight: 4 }}>
+                {destinationCode}
+              </Text>
+            </>
+          )}
+          <Text style={{
+            fontSize: timezoneShift !== 0 ? 12 : 14,
+            fontWeight: '600',
+            color: timezoneShift !== 0 ? colors.mutedForeground : activityColor,
+          }}>
             {format(activityTime, 'h:mm a')}
           </Text>
           {activity.duration > 0 && (
@@ -589,12 +746,12 @@ const ActivityItem = memo(function ActivityItem({
             borderColor: isCompleted ? colors.border : activityColor,
             borderLeftWidth: 3,
             borderLeftColor: activityColor,
-            padding: 16,
+            padding: 12,
             opacity: isCompleted ? 0.6 : isOptional ? 0.8 : 1,
           }}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
-            <Text style={{ fontSize: 20, marginRight: 8 }}>{activityIcon}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+            <ActivityIcon size={20} color={isCompleted ? colors.mutedForeground : activityColor} style={{ marginRight: 8 }} />
             <Text
               style={{
                 fontSize: 16,
@@ -607,7 +764,7 @@ const ActivityItem = memo(function ActivityItem({
               {activity.title}
             </Text>
             {isCompleted && (
-              <Text style={{ fontSize: 14, color: colors.mutedForeground }}>✓</Text>
+              <Check size={14} color={colors.mutedForeground} />
             )}
           </View>
           <Text
@@ -619,6 +776,33 @@ const ActivityItem = memo(function ActivityItem({
           >
             {activity.description}
           </Text>
+
+          {/* Sleep Session Button - shows on sleep_start activities when not completed */}
+          {activity.type === 'sleep_start' && !isCompleted && (
+            <Pressable
+              onPress={() => router.push('/sleep-sanctuary')}
+              style={({ pressed }) => ({
+                marginTop: 12,
+                backgroundColor: colors.accent,
+                paddingVertical: 12,
+                alignItems: 'center',
+                opacity: pressed ? 0.8 : 1,
+                transform: [{ translateY: pressed ? 1 : 0 }],
+              })}
+            >
+              <Text
+                style={{
+                  color: colors.accentForeground,
+                  fontSize: 14,
+                  fontWeight: '600',
+                  textTransform: 'uppercase',
+                  letterSpacing: 1,
+                }}
+              >
+                Start Sleep Session
+              </Text>
+            </Pressable>
+          )}
         </View>
       </View>
     </View>

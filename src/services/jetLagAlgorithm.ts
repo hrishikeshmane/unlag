@@ -694,6 +694,20 @@ function groupActivitiesByDay(
     dateMap.get(dateKey)!.push(activity);
   }
 
+  // Fill in any missing dates in the range so the day selector is continuous
+  const allDateKeys = Array.from(dateMap.keys()).sort();
+  if (allDateKeys.length >= 2) {
+    let current = parseISO(allDateKeys[0]);
+    const last = parseISO(allDateKeys[allDateKeys.length - 1]);
+    while (current <= last) {
+      const key = format(current, 'yyyy-MM-dd');
+      if (!dateMap.has(key)) {
+        dateMap.set(key, []);
+      }
+      current = addDays(current, 1);
+    }
+  }
+
   // Sort dates and create day schedules
   const sortedDates = Array.from(dateMap.keys()).sort();
   const firstFlightDate = parseISO(legs[0].departureDate);
@@ -718,6 +732,12 @@ function groupActivitiesByDay(
       ? legs.find((l) => l.id === flightActivity.legId)
       : undefined;
 
+    // Also check if any leg arrives on this day (flight activity is on departure day)
+    const arrivalLeg = !flightLeg
+      ? legs.find((l) => isSameDay(date, parseISO(l.arrivalDate)))
+      : undefined;
+    const relevantLeg = flightLeg || arrivalLeg;
+
     // Generate day label
     let dayLabel: string;
     if (dayNumber < 0) {
@@ -733,6 +753,8 @@ function groupActivitiesByDay(
     // Add destination info if available
     if (flightActivity && flightLeg) {
       dayLabel += ` - ${flightLeg.departureAirport.code} → ${flightLeg.arrivalAirport.code}`;
+    } else if (arrivalLeg) {
+      dayLabel += ` - Arrives ${arrivalLeg.arrivalAirport.code}`;
     }
 
     return {
@@ -740,17 +762,17 @@ function groupActivitiesByDay(
       dayNumber,
       dayLabel,
       activities: dayActivities,
-      hasFlight: !!flightActivity,
-      flightInfo: flightLeg
+      hasFlight: !!flightActivity || !!arrivalLeg,
+      flightInfo: relevantLeg
         ? {
-            legId: flightLeg.id,
-            departureTime: isSameDay(date, parseISO(flightLeg.departureDate))
-              ? flightLeg.departureTime
+            legId: relevantLeg.id,
+            departureTime: isSameDay(date, parseISO(relevantLeg.departureDate))
+              ? relevantLeg.departureTime
               : undefined,
-            arrivalTime: isSameDay(date, parseISO(flightLeg.arrivalDate))
-              ? flightLeg.arrivalTime
+            arrivalTime: isSameDay(date, parseISO(relevantLeg.arrivalDate))
+              ? relevantLeg.arrivalTime
               : undefined,
-            route: `${flightLeg.departureAirport.code} → ${flightLeg.arrivalAirport.code}`,
+            route: `${relevantLeg.departureAirport.code} → ${relevantLeg.arrivalAirport.code}`,
           }
         : undefined,
     };
